@@ -1,0 +1,835 @@
+package com.tunez.lifetree.ui.screens.tasks
+
+import android.app.DatePickerDialog
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tunez.lifetree.data.model.task.CreateTaskRequest
+import com.tunez.lifetree.data.model.task.EditTaskRequest
+import com.tunez.lifetree.data.model.task.Task
+import com.tunez.lifetree.data.model.task.TaskStatus
+import com.tunez.lifetree.data.model.workspace.Workspace
+import com.tunez.lifetree.di.AppModule
+import com.tunez.lifetree.ui.screens.dashboard.SidebarNavigation
+import com.tunez.lifetree.ui.screens.dashboard.SidebarToggleButton
+import com.tunez.lifetree.ui.theme.DarkInfo
+import com.tunez.lifetree.ui.theme.DarkSuccess
+import com.tunez.lifetree.ui.theme.DarkWarning
+import com.tunez.lifetree.ui.theme.Info
+import com.tunez.lifetree.ui.theme.Success
+import com.tunez.lifetree.ui.theme.Warning
+import com.tunez.lifetree.viewmodel.tasks.TasksUiState
+import com.tunez.lifetree.viewmodel.tasks.TasksViewModel
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TasksScreen(
+    initialWorkspaceId: Int?,
+    onNavigateDashboard: () -> Unit
+) {
+    val context = LocalContext.current
+    val factory = remember(context, initialWorkspaceId) {
+        AppModule.provideTasksViewModelFactory(context, initialWorkspaceId)
+    }
+    val viewModel: TasksViewModel = viewModel(factory = factory)
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isWide = LocalConfiguration.current.screenWidthDp >= 600
+    var isSidebarVisible by rememberSaveable { mutableStateOf(true) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+    val openDrawer: () -> Unit = { coroutineScope.launch { drawerState.open() } }
+    val closeDrawer: () -> Unit = { coroutineScope.launch { drawerState.close() } }
+    val toggleSidebar: () -> Unit = if (isWide) {
+        { isSidebarVisible = !isSidebarVisible }
+    } else {
+        openDrawer
+    }
+
+    BackHandler {
+        if (drawerState.isOpen) closeDrawer() else onNavigateDashboard()
+    }
+
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var taskToEdit by remember { mutableStateOf<Task?>(null) }
+    var taskToDelete by remember { mutableStateOf<Task?>(null) }
+
+    LaunchedEffect(uiState.operationSucceeded) {
+        if (uiState.operationSucceeded) {
+            showCreateDialog = false
+            taskToEdit = null
+            taskToDelete = null
+            viewModel.clearOperationSucceeded()
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = !isWide,
+        drawerContent = {
+            if (!isWide) {
+                ModalDrawerSheet(modifier = Modifier.width(280.dp)) {
+                    SidebarNavigation(
+                        selectedSection = "tasks",
+                        onDashboardClick = {
+                            closeDrawer()
+                            onNavigateDashboard()
+                        },
+                        onTasksClick = closeDrawer,
+                        onCreateWorkspaceClick = null,
+                        onCloseClick = closeDrawer
+                    )
+                }
+            }
+        }
+    ) {
+        Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(
+                        horizontal = if (isWide) 24.dp else 16.dp,
+                        vertical = if (isWide) 16.dp else 8.dp
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                if (isWide && isSidebarVisible) {
+                    SidebarNavigation(
+                        selectedSection = "tasks",
+                        onDashboardClick = onNavigateDashboard,
+                        onTasksClick = {},
+                        onCreateWorkspaceClick = null,
+                        onCloseClick = { isSidebarVisible = false }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    TasksContent(
+                        uiState = uiState,
+                        modifier = Modifier
+                            .fillMaxSize(),
+                        showSidebarToggle = !isWide || !isSidebarVisible,
+                        onToggleSidebar = toggleSidebar,
+                        onSelectWorkspace = viewModel::selectWorkspace,
+                        onCreateTask = { showCreateDialog = true },
+                        onEditTask = { taskToEdit = it },
+                        onDeleteTask = { taskToDelete = it },
+                        onStatusChange = { task, status ->
+                            viewModel.updateTaskStatus(task.id, status)
+                        },
+                        onRetry = viewModel::refresh
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCreateDialog) {
+        TaskEditorDialog(
+            task = null,
+            isSaving = uiState.isSaving,
+            error = uiState.error,
+            onDismiss = { if (!uiState.isSaving) showCreateDialog = false },
+            onSave = { form ->
+                viewModel.createTask(
+                    CreateTaskRequest(
+                        name = form.name,
+                        description = form.description,
+                        start_date = form.startDate,
+                        due_date = form.dueDate,
+                        all_day = form.allDay
+                    )
+                )
+            }
+        )
+    }
+
+    taskToEdit?.let { task ->
+        TaskEditorDialog(
+            task = task,
+            isSaving = uiState.isSaving,
+            error = uiState.error,
+            onDismiss = { if (!uiState.isSaving) taskToEdit = null },
+            onSave = { form ->
+                viewModel.editTask(
+                    task.id,
+                    EditTaskRequest(
+                        name = form.name,
+                        description = form.description,
+                        start_date = form.startDate,
+                        due_date = form.dueDate,
+                        all_day = form.allDay
+                    )
+                )
+            }
+        )
+    }
+
+    taskToDelete?.let { task ->
+        AlertDialog(
+            onDismissRequest = { if (!uiState.isSaving) taskToDelete = null },
+            title = { Text("Удалить задачу?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("«${task.name}» будет удалена без возможности восстановления.")
+                    uiState.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.deleteTask(task.id) },
+                    enabled = !uiState.isSaving
+                ) {
+                    if (uiState.isSaving && uiState.operationTaskId == task.id) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Удалить", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { taskToDelete = null },
+                    enabled = !uiState.isSaving
+                ) {
+                    Text("Отмена")
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
+}
+
+@Composable
+private fun TasksContent(
+    uiState: TasksUiState,
+    modifier: Modifier = Modifier,
+    showSidebarToggle: Boolean,
+    onToggleSidebar: () -> Unit,
+    onSelectWorkspace: (Int) -> Unit,
+    onCreateTask: () -> Unit,
+    onEditTask: (Task) -> Unit,
+    onDeleteTask: (Task) -> Unit,
+    onStatusChange: (Task, String) -> Unit,
+    onRetry: () -> Unit
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showSidebarToggle) {
+                SidebarToggleButton(onClick = onToggleSidebar)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Ваши дела",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Задачи в выбранном пространстве",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (uiState.selectedWorkspaceId != null) {
+                Button(
+                    onClick = onCreateTask,
+                    enabled = !uiState.isSaving,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Text("＋")
+                    Spacer(Modifier.width(6.dp))
+                    Text("Создать")
+                }
+            }
+        }
+
+        when {
+            uiState.isLoadingWorkspaces -> LoadingCard("Загружаем пространства…")
+            uiState.error != null && uiState.workspaces.isEmpty() -> {
+                ErrorCard(message = uiState.error, onRetry = onRetry)
+            }
+            uiState.workspaces.isEmpty() -> EmptyWorkspacesCard()
+            else -> {
+                WorkspaceSelector(
+                    workspaces = uiState.workspaces,
+                    selectedWorkspaceId = uiState.selectedWorkspaceId,
+                    onSelect = onSelectWorkspace
+                )
+
+                uiState.error?.let { message ->
+                    ErrorCard(message = message, onRetry = onRetry)
+                }
+
+                when {
+                    uiState.isLoadingTasks -> LoadingCard("Загружаем задачи…")
+                    uiState.error != null && uiState.tasks.isEmpty() -> Unit
+                    uiState.tasks.isEmpty() -> EmptyTasksCard(onCreateTask)
+                    else -> LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(uiState.tasks, key = { it.id }) { task ->
+                            TaskCard(
+                                task = task,
+                                isWorking = uiState.isSaving && uiState.operationTaskId == task.id,
+                                isEnabled = !uiState.isSaving,
+                                onEdit = { onEditTask(task) },
+                                onDelete = { onDeleteTask(task) },
+                                onStatusChange = { status -> onStatusChange(task, status) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceSelector(
+    workspaces: List<Workspace>,
+    selectedWorkspaceId: Int?,
+    onSelect: (Int) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedWorkspace = workspaces.firstOrNull { it.id == selectedWorkspaceId }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            shape = RoundedCornerShape(20.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            TextButton(
+                onClick = { expanded = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = selectedWorkspace?.name ?: "Выбрать пространство",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text("▾")
+                }
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            workspaces.forEach { workspace ->
+                DropdownMenuItem(
+                    text = { Text(workspace.name) },
+                    onClick = {
+                        expanded = false
+                        onSelect(workspace.id)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskCard(
+    task: Task,
+    isWorking: Boolean,
+    isEnabled: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onStatusChange: (String) -> Unit
+) {
+    val isDone = task.status == TaskStatus.DONE
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isDone) {
+                MaterialTheme.colorScheme.surfaceVariant
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Text(
+                    text = task.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurface,
+                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
+                )
+                Spacer(Modifier.width(10.dp))
+                TaskStatusPicker(
+                    status = task.status,
+                    enabled = isEnabled,
+                    onStatusChange = onStatusChange
+                )
+            }
+            task.description?.takeIf(String::isNotBlank)?.let { description ->
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            val dates = listOfNotNull(
+                task.start_date?.let { "Начало: ${formatTaskDate(it)}" },
+                task.due_date?.let { "Завершение: ${formatTaskDate(it)}" }
+            )
+            if (dates.isNotEmpty()) {
+                Text(
+                    text = dates.joinToString("  ·  "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isWorking) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                TextButton(onClick = onEdit, enabled = isEnabled) { Text("Изменить") }
+                TextButton(onClick = onDelete, enabled = isEnabled) {
+                    Text("Удалить", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskStatusPicker(
+    status: String,
+    enabled: Boolean,
+    onStatusChange: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        TextButton(onClick = { expanded = true }, enabled = enabled) {
+            TaskStatusBadge(status)
+            Text(" ▾")
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            listOf(TaskStatus.TODO, TaskStatus.IN_PROGRESS, TaskStatus.DONE).forEach { option ->
+                DropdownMenuItem(
+                    text = { TaskStatusBadge(option) },
+                    enabled = option != status,
+                    onClick = {
+                        expanded = false
+                        onStatusChange(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskStatusBadge(status: String) {
+    val isDarkTheme = isSystemInDarkTheme()
+    val label: String
+    val color: Color
+    when (status) {
+        TaskStatus.TODO -> {
+            label = "К выполнению"
+            color = MaterialTheme.colorScheme.primary
+        }
+        TaskStatus.IN_PROGRESS -> {
+            label = "В процессе"
+            color = if (isDarkTheme) DarkInfo else Info
+        }
+        TaskStatus.DONE -> {
+            label = "Выполнена"
+            color = if (isDarkTheme) DarkSuccess else Success
+        }
+        else -> {
+            label = status
+            color = if (isDarkTheme) DarkWarning else Warning
+        }
+    }
+    Card(
+        shape = RoundedCornerShape(50),
+        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.12f))
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = color
+        )
+    }
+}
+
+@Composable
+private fun LoadingCard(message: String) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(12.dp))
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ErrorCard(message: String, onRetry: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = message,
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            TextButton(onClick = onRetry) { Text("Повторить") }
+        }
+    }
+}
+
+@Composable
+private fun EmptyWorkspacesCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Сначала создайте пространство", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Задачи будут связаны с выбранным рабочим пространством.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyTasksCard(onCreateTask: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("В этом пространстве пока нет задач", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Добавьте первую задачу, когда будете готовы.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onCreateTask) { Text("Создать задачу") }
+        }
+    }
+}
+
+@Composable
+private fun TaskEditorDialog(
+    task: Task?,
+    isSaving: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSave: (TaskFormData) -> Unit
+) {
+    val context = LocalContext.current
+    var name by remember(task?.id) { mutableStateOf(task?.name.orEmpty()) }
+    var description by remember(task?.id) { mutableStateOf(task?.description.orEmpty()) }
+    var startDate by remember(task?.id) { mutableStateOf(task?.start_date) }
+    var dueDate by remember(task?.id) { mutableStateOf(task?.due_date) }
+    var allDay by remember(task?.id) { mutableStateOf(task?.all_day ?: false) }
+    val validName = name.trim().length in 3..100
+    val validDescription = description.length <= 500
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = { Text(if (task == null) "Новая задача" else "Изменить задачу") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(100) },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    isError = name.isNotEmpty() && !validName,
+                    supportingText = {
+                        if (name.isNotEmpty() && !validName) Text("От 3 до 100 символов")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it.take(500) },
+                    label = { Text("Описание") },
+                    minLines = 2,
+                    maxLines = 4,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    supportingText = { Text("Необязательно, до 500 символов") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                DateChooser(
+                    label = "Начало",
+                    date = startDate,
+                    context = context,
+                    onDateSelected = { startDate = it }
+                )
+                DateChooser(
+                    label = "Завершение",
+                    date = dueDate,
+                    context = context,
+                    onDateSelected = { dueDate = it }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("На весь день")
+                    Switch(checked = allDay, onCheckedChange = { allDay = it })
+                }
+                if (error != null) {
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val form = TaskFormData(
+                        name = name.trim(),
+                        description = description.trim().takeIf(String::isNotEmpty),
+                        startDate = startDate,
+                        dueDate = dueDate,
+                        allDay = allDay
+                    )
+                    onSave(form)
+                },
+                enabled = validName && validDescription && !isSaving
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text("Сохранить")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Отмена") }
+        },
+        containerColor = MaterialTheme.colorScheme.surface
+    )
+}
+
+private data class TaskFormData(
+    val name: String,
+    val description: String?,
+    val startDate: String?,
+    val dueDate: String?,
+    val allDay: Boolean
+)
+
+@Composable
+private fun DateChooser(
+    label: String,
+    date: String?,
+    context: Context,
+    onDateSelected: (String?) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(date?.let(::formatTaskDate) ?: "Не задано", style = MaterialTheme.typography.bodyMedium)
+        }
+        TextButton(onClick = { showDatePicker(context, date, onDateSelected) }) {
+            Text(if (date == null) "Выбрать" else "Изменить")
+        }
+        if (date != null) {
+            TextButton(onClick = { onDateSelected(null) }) { Text("Очистить") }
+        }
+    }
+}
+
+private fun showDatePicker(
+    context: Context,
+    currentDate: String?,
+    onDateSelected: (String?) -> Unit
+) {
+    val utc = TimeZone.getTimeZone("UTC")
+    val calendar = Calendar.getInstance(utc)
+    currentDate?.let { value ->
+        runCatching {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = utc
+            }.parse(value)
+        }.getOrNull()?.let { calendar.time = it }
+    }
+    DatePickerDialog(
+        context,
+        { _, year, month, day ->
+            onDateSelected(String.format(Locale.US, "%04d-%02d-%02dT00:00:00.000Z", year, month + 1, day))
+        },
+        calendar.get(Calendar.YEAR),
+        calendar.get(Calendar.MONTH),
+        calendar.get(Calendar.DAY_OF_MONTH)
+    ).show()
+}
+
+private fun formatTaskDate(value: String): String {
+    val utc = TimeZone.getTimeZone("UTC")
+    val date = runCatching {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+            timeZone = utc
+        }.parse(value)
+    }.getOrNull() ?: return value.take(10)
+    return SimpleDateFormat("d MMM yyyy", Locale.forLanguageTag("ru")).apply {
+        timeZone = utc
+    }.format(date)
+}

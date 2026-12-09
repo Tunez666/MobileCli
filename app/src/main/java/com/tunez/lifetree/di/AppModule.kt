@@ -5,9 +5,13 @@ import androidx.lifecycle.ViewModelProvider
 import com.tunez.lifetree.data.api.ApiClient
 import com.tunez.lifetree.data.local.TokenStorage
 import com.tunez.lifetree.data.repository.AuthRepository
+import com.tunez.lifetree.data.repository.TaskRepository
+import com.tunez.lifetree.data.repository.WorkspaceRepository
 import com.tunez.lifetree.viewmodel.auth.LoginViewModelFactory
 import com.tunez.lifetree.viewmodel.auth.RegisterViewModelFactory
 import com.tunez.lifetree.viewmodel.auth.SessionViewModelFactory
+import com.tunez.lifetree.viewmodel.dashboard.DashboardViewModelFactory
+import com.tunez.lifetree.viewmodel.tasks.TasksViewModelFactory
 
 object AppModule {
 
@@ -37,6 +41,32 @@ object AppModule {
         )
     }
 
+    fun provideWorkspaceRepository(
+        context: Context
+    ): WorkspaceRepository {
+
+        val tokenStorage =
+            provideTokenStorage(context)
+
+        val workspaceApi =
+            ApiClient.createWorkspaceApi(
+                tokenStorage = tokenStorage
+            )
+
+        return WorkspaceRepository(
+            workspaceApi = workspaceApi
+        )
+    }
+
+    fun provideTaskRepository(
+        context: Context
+    ): TaskRepository {
+        val taskApi = ApiClient.createTaskApi(
+            tokenStorage = provideTokenStorage(context)
+        )
+        return TaskRepository(taskApi)
+    }
+
     fun provideRegisterViewModelFactory(
         context: Context
     ): RegisterViewModelFactory {
@@ -61,6 +91,27 @@ object AppModule {
 
         return SessionViewModelFactory(
             authRepository = provideAuthRepository(context)
+        )
+    }
+
+    fun provideDashboardViewModelFactory(
+        context: Context
+    ): DashboardViewModelFactory {
+
+        return DashboardViewModelFactory(
+            workspaceRepository = provideWorkspaceRepository(context),
+            taskRepository = provideTaskRepository(context)
+        )
+    }
+
+    fun provideTasksViewModelFactory(
+        context: Context,
+        initialWorkspaceId: Int?
+    ): TasksViewModelFactory {
+        return TasksViewModelFactory(
+            workspaceRepository = provideWorkspaceRepository(context),
+            taskRepository = provideTaskRepository(context),
+            initialWorkspaceId = initialWorkspaceId
         )
     }
 }

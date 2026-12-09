@@ -9,3 +9,10 @@ data class User(
     val email: String,
     val createdAt: String
 )
+
+@Serializable
+data class SessionUser(
+    val userId: Int,
+    val username: String,
+    val email: String
+)

@@ -6,7 +6,7 @@ import com.tunez.lifetree.data.model.auth.LoginRequest
 import com.tunez.lifetree.data.model.auth.LoginResponse
 import com.tunez.lifetree.data.model.auth.RegisterRequest
 import com.tunez.lifetree.data.model.auth.RegisterResponse
-import com.tunez.lifetree.data.model.user.User
+import com.tunez.lifetree.data.model.user.SessionUser
 import kotlinx.coroutines.flow.first
 
 class AuthRepository(
@@ -46,7 +46,7 @@ class AuthRepository(
         return response
     }
 
-    suspend fun getMe(): User {
+    suspend fun getMe(): SessionUser {
         return authApi.getMe()
     }
 

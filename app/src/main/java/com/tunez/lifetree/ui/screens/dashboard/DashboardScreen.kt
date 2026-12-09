@@ -1,31 +1,955 @@
 package com.tunez.lifetree.ui.screens.dashboard
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tunez.lifetree.data.model.workspace.Workspace
+import com.tunez.lifetree.di.AppModule
+import com.tunez.lifetree.viewmodel.dashboard.CreateWorkspaceUiState
+import com.tunez.lifetree.viewmodel.dashboard.DashboardUiState
+import com.tunez.lifetree.viewmodel.dashboard.DashboardViewModel
+import com.tunez.lifetree.viewmodel.dashboard.DashboardViewModelFactory
+import com.tunez.lifetree.viewmodel.dashboard.WorkspaceTaskPreviewState
+import kotlinx.coroutines.launch
+import java.time.LocalTime
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DashboardScreen(
+    onNavigateToTasks: (Int?) -> Unit,
+    refreshToken: Long = 0L
+) {
+    val context = LocalContext.current
+    val viewModel: DashboardViewModel = viewModel(
+        factory = AppModule.provideDashboardViewModelFactory(context)
+    )
+    LaunchedEffect(refreshToken) {
+        if (refreshToken != 0L) viewModel.loadDashboard()
+    }
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val createWorkspaceState by viewModel.createWorkspaceState.collectAsStateWithLifecycle()
+    val selectedWorkspaceId by viewModel.selectedWorkspaceId.collectAsStateWithLifecycle()
+
+    val showCreateWorkspaceDialog = remember { mutableStateOf(false) }
+    val newWorkspaceName = remember { mutableStateOf("") }
+    val newWorkspaceDescription = remember { mutableStateOf("") }
+
+    val timeOfDayGreeting = remember { getTimeOfDayGreeting() }
+
+    // Handle create workspace dialog state changes
+    androidx.compose.runtime.LaunchedEffect(createWorkspaceState) {
+        when (createWorkspaceState) {
+            CreateWorkspaceUiState.Success -> {
+                showCreateWorkspaceDialog.value = false
+                newWorkspaceName.value = ""
+                newWorkspaceDescription.value = ""
+                viewModel.resetCreateWorkspaceState()
+            }
+            is CreateWorkspaceUiState.Error -> {
+                // Keep dialog open to show error
+            }
+            else -> {}
+        }
+    }
+
+    val isTablet = LocalConfiguration.current.screenWidthDp >= 600
+    var isSidebarVisible by rememberSaveable { mutableStateOf(true) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+    val openDrawer: () -> Unit = { coroutineScope.launch { drawerState.open() } }
+    val closeDrawer: () -> Unit = { coroutineScope.launch { drawerState.close() } }
+    val onCreateWorkspace = { showCreateWorkspaceDialog.value = true }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = !isTablet,
+        drawerContent = {
+            if (!isTablet) {
+                ModalDrawerSheet(modifier = Modifier.width(280.dp)) {
+                    SidebarNavigation(
+                        onCreateWorkspaceClick = onCreateWorkspace,
+                        selectedSection = "dashboard",
+                        onDashboardClick = closeDrawer,
+                        onTasksClick = {
+                            closeDrawer()
+                            onNavigateToTasks(selectedWorkspaceId)
+                        },
+                        onCloseClick = closeDrawer
+                    )
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                if (!isTablet) {
+                    TopAppBar(
+                        title = { Text("LifeTree") },
+                        navigationIcon = {
+                            TextButton(onClick = openDrawer) {
+                                Text("Разделы")
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+            }
+        ) { innerPadding ->
+            if (isTablet) {
+                TabletLayout(
+                    innerPadding = innerPadding,
+                    uiState = uiState,
+                    timeOfDayGreeting = timeOfDayGreeting,
+                    selectedWorkspaceId = selectedWorkspaceId,
+                    isSidebarVisible = isSidebarVisible,
+                    onHideSidebar = { isSidebarVisible = false },
+                    onShowSidebar = { isSidebarVisible = true },
+                    onCreateWorkspaceClick = onCreateWorkspace,
+                    onWorkspaceClick = { viewModel.selectWorkspace(it.id) },
+                    onRetry = viewModel::loadDashboard,
+                    onNavigateToTasks = onNavigateToTasks,
+                    onRetryWorkspacePreview = viewModel::retryWorkspacePreview
+                )
+            } else {
+                PhoneLayout(
+                    innerPadding = innerPadding,
+                    uiState = uiState,
+                    timeOfDayGreeting = timeOfDayGreeting,
+                    selectedWorkspaceId = selectedWorkspaceId,
+                    onCreateWorkspaceClick = onCreateWorkspace,
+                    onWorkspaceClick = { viewModel.selectWorkspace(it.id) },
+                    onRetry = viewModel::loadDashboard,
+                    onNavigateToTasks = onNavigateToTasks,
+                    onRetryWorkspacePreview = viewModel::retryWorkspacePreview
+                )
+            }
+        }
+    }
+
+    // Create Workspace Dialog
+    if (showCreateWorkspaceDialog.value) {
+        CreateWorkspaceDialog(
+            onDismiss = { showCreateWorkspaceDialog.value = false },
+            onCreate = { name, description ->
+                viewModel.createWorkspace(name, description)
+            },
+            createWorkspaceState = createWorkspaceState,
+            name = newWorkspaceName,
+            description = newWorkspaceDescription
+        )
+    }
+}
 
 @Composable
-fun DashboardScreen() {
-
-    Column(
-        modifier = androidx.compose.ui.Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+fun PhoneLayout(
+    innerPadding: androidx.compose.foundation.layout.PaddingValues,
+    uiState: DashboardUiState,
+    timeOfDayGreeting: String,
+    selectedWorkspaceId: Int?,
+    onCreateWorkspaceClick: () -> Unit,
+    onWorkspaceClick: (Workspace) -> Unit,
+    onRetry: () -> Unit,
+    onNavigateToTasks: (Int?) -> Unit,
+    onRetryWorkspacePreview: (Int) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
     ) {
+        item {
+            WelcomeCard(greeting = timeOfDayGreeting)
+        }
+        item {
+            WorkspacesSection(
+                uiState = uiState,
+                selectedWorkspaceId = selectedWorkspaceId,
+                onCreateWorkspaceClick = onCreateWorkspaceClick,
+                onWorkspaceClick = onWorkspaceClick,
+                onRetry = onRetry,
+                onNavigateToTasks = onNavigateToTasks,
+                onRetryWorkspacePreview = onRetryWorkspacePreview,
+                isTablet = false
+            )
+        }
+    }
+}
 
-        Text(
-            text = "LifeTree",
-            style = MaterialTheme.typography.headlineLarge
-        )
+@Composable
+fun TabletLayout(
+    innerPadding: androidx.compose.foundation.layout.PaddingValues,
+    uiState: DashboardUiState,
+    timeOfDayGreeting: String,
+    selectedWorkspaceId: Int?,
+    isSidebarVisible: Boolean,
+    onHideSidebar: () -> Unit,
+    onShowSidebar: () -> Unit,
+    onCreateWorkspaceClick: () -> Unit,
+    onWorkspaceClick: (Workspace) -> Unit,
+    onRetry: () -> Unit,
+    onNavigateToTasks: (Int?) -> Unit,
+    onRetryWorkspacePreview: (Int) -> Unit
+) {
+    Box(modifier = androidx.compose.ui.Modifier
+        .fillMaxSize()
+        .padding(innerPadding)
+        .padding(horizontal = 24.dp, vertical = 16.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Row(
+            modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            if (isSidebarVisible) {
+                SidebarNavigation(
+                    onCreateWorkspaceClick = onCreateWorkspaceClick,
+                    selectedSection = "dashboard",
+                    onDashboardClick = {},
+                    onTasksClick = { onNavigateToTasks(selectedWorkspaceId) },
+                    onCloseClick = onHideSidebar
+                )
+            }
 
+            Box(
+                modifier = androidx.compose.ui.Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    if (!isSidebarVisible) {
+                        SidebarToggleButton(onClick = onShowSidebar)
+                    }
+                    WelcomeCard(greeting = timeOfDayGreeting)
+
+                    WorkspacesSection(
+                        uiState = uiState,
+                        selectedWorkspaceId = selectedWorkspaceId,
+                        onCreateWorkspaceClick = onCreateWorkspaceClick,
+                        onWorkspaceClick = onWorkspaceClick,
+                        onRetry = onRetry,
+                        onNavigateToTasks = onNavigateToTasks,
+                        onRetryWorkspacePreview = onRetryWorkspacePreview,
+                        isTablet = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WelcomeCard(greeting: String) {
+    Card(
+        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = androidx.compose.ui.Modifier.padding(24.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Дашборд рабочих пространств",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Привет!",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$greeting, чтобы продолжить работу над своими проектами.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WorkspacesSection(
+    uiState: DashboardUiState,
+    selectedWorkspaceId: Int?,
+    onCreateWorkspaceClick: () -> Unit,
+    onWorkspaceClick: (Workspace) -> Unit,
+    onRetry: () -> Unit,
+    onNavigateToTasks: (Int?) -> Unit,
+    onRetryWorkspacePreview: (Int) -> Unit,
+    isTablet: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Рабочие пространства",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            if (!isTablet) {
+                TextButton(onClick = onCreateWorkspaceClick) {
+                    Text("Создать")
+                }
+            }
+        }
+
+        when (uiState) {
+            is DashboardUiState.Loading -> {
+                Box(
+                    modifier = androidx.compose.ui.Modifier.fillMaxWidth().height(200.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            is DashboardUiState.Empty -> {
+                EmptyWorkspacesState(onCreateWorkspaceClick = onCreateWorkspaceClick)
+            }
+            is DashboardUiState.Error -> {
+                ErrorState(message = uiState.message, onRetry = onRetry)
+            }
+            is DashboardUiState.Success -> {
+                if (isTablet) {
+                    WorkspacesGrid(
+                        workspaces = uiState.workspaces,
+                        selectedWorkspaceId = selectedWorkspaceId,
+                        onWorkspaceClick = onWorkspaceClick,
+                        taskPreviews = uiState.taskPreviews,
+                        onOpenTasks = onNavigateToTasks,
+                        onRetryPreview = onRetryWorkspacePreview,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    WorkspacesList(
+                        workspaces = uiState.workspaces,
+                        selectedWorkspaceId = selectedWorkspaceId,
+                        onWorkspaceClick = onWorkspaceClick,
+                        taskPreviews = uiState.taskPreviews,
+                        onOpenTasks = onNavigateToTasks,
+                        onRetryPreview = onRetryWorkspacePreview
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WorkspacesList(
+    workspaces: List<Workspace>,
+    selectedWorkspaceId: Int?,
+    onWorkspaceClick: (Workspace) -> Unit,
+    taskPreviews: Map<Int, WorkspaceTaskPreviewState>,
+    onOpenTasks: (Int?) -> Unit,
+    onRetryPreview: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        workspaces.forEach { workspace ->
+            WorkspaceCard(
+                workspace = workspace,
+                isSelected = workspace.id == selectedWorkspaceId,
+                onClick = { onWorkspaceClick(workspace) },
+                taskPreview = taskPreviews[workspace.id] ?: WorkspaceTaskPreviewState.Loading,
+                onOpenTasks = { onOpenTasks(workspace.id) },
+                onRetryPreview = { onRetryPreview(workspace.id) }
+            )
+        }
+    }
+}
+
+@Composable
+fun WorkspacesGrid(
+    workspaces: List<Workspace>,
+    selectedWorkspaceId: Int?,
+    onWorkspaceClick: (Workspace) -> Unit,
+    taskPreviews: Map<Int, WorkspaceTaskPreviewState>,
+    onOpenTasks: (Int?) -> Unit,
+    onRetryPreview: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyVerticalGrid(
+        modifier = modifier.fillMaxWidth(),
+        columns = GridCells.Adaptive(minSize = 300.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        items(workspaces) { workspace ->
+            WorkspaceCard(
+                workspace = workspace,
+                isSelected = workspace.id == selectedWorkspaceId,
+                onClick = { onWorkspaceClick(workspace) },
+                taskPreview = taskPreviews[workspace.id] ?: WorkspaceTaskPreviewState.Loading,
+                onOpenTasks = { onOpenTasks(workspace.id) },
+                onRetryPreview = { onRetryPreview(workspace.id) }
+            )
+        }
+    }
+}
+
+@Composable
+fun WorkspaceCard(
+    workspace: Workspace,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    taskPreview: WorkspaceTaskPreviewState,
+    onOpenTasks: () -> Unit,
+    onRetryPreview: () -> Unit
+) {
+    Card(
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxWidth(),
+        onClick = onClick,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
+        ),
+        shape = RoundedCornerShape(20.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = androidx.compose.ui.Modifier.padding(20.dp)
+        ) {
+            Column(
+                modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = workspace.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+                workspace.description?.takeIf { it.isNotBlank() }?.let { description ->
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                WorkspaceTasksPreview(
+                    state = taskPreview,
+                    onOpenTasks = onOpenTasks,
+                    onRetry = onRetryPreview
+                )
+                androidx.compose.foundation.layout.Box(
+                    modifier = androidx.compose.ui.Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Row(
+                        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            text = if (isSelected) "Текущее пространство" else "Выбрать",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceTasksPreview(
+    state: WorkspaceTaskPreviewState,
+    onOpenTasks: () -> Unit,
+    onRetry: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         Text(
-            text = "Dashboard",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onBackground,
+            text = "Открытые задачи",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        when (state) {
+            WorkspaceTaskPreviewState.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                Text(
+                    text = " Загружаем…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            is WorkspaceTaskPreviewState.Loaded -> {
+                if (state.tasks.isEmpty()) {
+                    Text(
+                        text = "Пока нет открытых задач",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    state.tasks.take(3).forEach { task ->
+                        Text(
+                            text = "• ${task.name}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                TextButton(onClick = onOpenTasks) {
+                    Text("Все задачи")
+                }
+            }
+            WorkspaceTaskPreviewState.Error -> Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Не удалось загрузить задачи",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = onRetry) { Text("Повторить") }
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyWorkspacesState(onCreateWorkspaceClick: () -> Unit) {
+    Card(
+        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = androidx.compose.ui.Modifier
+                .fillMaxWidth()
+                .padding(32.dp)
+        ) {
+            Column(
+                modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = "▱",
+                    fontSize = 48.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(64.dp)
+                )
+                Text(
+                    text = "У вас пока нет рабочих пространств",
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Создайте первое пространство, чтобы начать организацию проектов и задач",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                )
+                androidx.compose.material3.Button(onClick = onCreateWorkspaceClick) {
+                    Text("Создать пространство")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ErrorState(message: String, onRetry: () -> Unit) {
+    Card(
+        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        ),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = androidx.compose.ui.Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Ошибка: $message",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+                TextButton(onClick = onRetry) {
+                    Text("Повторить")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SidebarNavigation(
+    onCreateWorkspaceClick: (() -> Unit)?,
+    selectedSection: String,
+    onDashboardClick: () -> Unit,
+    onTasksClick: () -> Unit,
+    onCloseClick: (() -> Unit)? = null
+) {
+    Card(
+        modifier = androidx.compose.ui.Modifier
+            .width(280.dp)
+            .fillMaxHeight(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Column(
+            modifier = androidx.compose.ui.Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "LifeTree",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                onCloseClick?.let { close ->
+                    IconButton(
+                        onClick = close,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Закрыть меню"
+                        }
+                    ) {
+                        Text("×", style = MaterialTheme.typography.headlineSmall)
+                    }
+                }
+            }
+
+            androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.height(24.dp))
+
+            // Navigation Items
+            NavItem(
+                icon = "⌂",
+                text = "Дашборд",
+                selected = selectedSection == "dashboard",
+                enabled = true,
+                onClick = onDashboardClick
+            )
+            NavItem(
+                icon = "✓",
+                text = "Мои задачи",
+                selected = selectedSection == "tasks",
+                enabled = true,
+                onClick = onTasksClick
+            )
+            NavItem(
+                icon = "▤",
+                text = "Мои заметки"
+            )
+            NavItem(
+                icon = "□",
+                text = "Календарь"
+            )
+            NavItem(
+                icon = "▣",
+                text = "База знаний"
+            )
+            NavItem(
+                icon = "▥",
+                text = "Статистика"
+            )
+
+            androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.weight(1f))
+
+            // Create Workspace Button
+            onCreateWorkspaceClick?.let { onCreate ->
+                Button(
+                    onClick = onCreate,
+                    modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("＋")
+                        androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.width(8.dp))
+                        Text("Создать пространство")
+                    }
+                }
+            }
+
+            // Settings
+            NavItem(
+                icon = "⚙",
+                text = "Настройки"
+            )
+        }
+    }
+}
+
+@Composable
+fun SidebarToggleButton(onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = "Открыть меню" }
+    ) {
+        Text("☰", style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+fun NavItem(
+    icon: String,
+    text: String,
+    selected: Boolean = false,
+    enabled: Boolean = selected,
+    onClick: () -> Unit = {}
+) {
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp, horizontal = 16.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            contentColor = contentColor,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = icon,
+                modifier = Modifier.size(24.dp),
+                textAlign = TextAlign.Center,
+                color = contentColor
+            )
+            androidx.compose.foundation.layout.Spacer(modifier = androidx.compose.ui.Modifier.width(16.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = contentColor,
+                modifier = Modifier.weight(1f)
+            )
+            if (!enabled) {
+                Text("Скоро", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreateWorkspaceDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String, String?) -> Unit,
+    createWorkspaceState: CreateWorkspaceUiState,
+    name: androidx.compose.runtime.MutableState<String>,
+    description: androidx.compose.runtime.MutableState<String>
+) {
+    val isCreating = createWorkspaceState is CreateWorkspaceUiState.Loading
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = name.value.isNotBlank() && !isCreating,
+                onClick = {
+                    onCreate(name.value.trim(), description.value.trim().ifBlank { null })
+                },
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                if (isCreating) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text("Создать")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isCreating,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            ) {
+                Text("Отмена")
+            }
+        },
+        title = { Text("Новое рабочее пространство") },
+        text = {
+            Column(
+                modifier = androidx.compose.ui.Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                androidx.compose.material3.TextField(
+                    value = name.value,
+                    onValueChange = { name.value = it },
+                    label = { Text("Название *") },
+                    placeholder = { Text("Например: Работа, Учеба, Личное") },
+                    modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    isError = createWorkspaceState is CreateWorkspaceUiState.Error,
+                    supportingText = {
+                        if (createWorkspaceState is CreateWorkspaceUiState.Error) {
+                            Text(createWorkspaceState.message, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                )
+                androidx.compose.material3.TextField(
+                    value = description.value,
+                    onValueChange = { description.value = it },
+                    label = { Text("Описание (необязательно)") },
+                    placeholder = { Text("Краткое описание пространства") },
+                    modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 4
+                )
+            }
+        }
+    )
+}
+
+fun getTimeOfDayGreeting(): String {
+    val hour = LocalTime.now().hour
+    return when {
+        hour in 6..11 -> "Отличное утро"
+        hour in 12..17 -> "Отличный день"
+        hour in 18..23 -> "Отличный вечер"
+        else -> "Отличная ночь"
     }
 }

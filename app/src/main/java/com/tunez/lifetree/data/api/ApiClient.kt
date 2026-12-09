@@ -7,15 +7,15 @@ import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Response
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.TimeUnit
 
 object ApiClient {
 
     private const val BASE_URL =
-        "http://195.19.7.5:3000/"
+        "https://lifetreets.onrender.com/"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -23,7 +23,7 @@ object ApiClient {
 
     private val loggingInterceptor =
         HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
+            level = HttpLoggingInterceptor.Level.NONE
         }
 
     private fun createAuthInterceptor(
@@ -49,29 +49,36 @@ object ApiClient {
         chain.proceed(request)
     }
 
-    fun createAuthApi(
-        tokenStorage: TokenStorage
-    ): AuthApi {
-
+    private fun createRetrofit(tokenStorage: TokenStorage): Retrofit {
         val okHttpClient =
             OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(90, TimeUnit.SECONDS)
                 .addInterceptor(
                     createAuthInterceptor(tokenStorage)
                 )
                 .addInterceptor(loggingInterceptor)
                 .build()
 
-        val retrofit =
-            Retrofit.Builder()
-                .baseUrl(BASE_URL)
-                .client(okHttpClient)
-                .addConverterFactory(
-                    json.asConverterFactory(
-                        "application/json".toMediaType()
-                    )
+        return Retrofit.Builder()
+            .baseUrl(BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(
+                json.asConverterFactory(
+                    "application/json".toMediaType()
                 )
-                .build()
-
-        return retrofit.create(AuthApi::class.java)
+            )
+            .build()
     }
+
+    fun createWorkspaceApi(tokenStorage: TokenStorage): WorkspaceApi =
+        createRetrofit(tokenStorage).create(WorkspaceApi::class.java)
+
+    fun createAuthApi(tokenStorage: TokenStorage): AuthApi =
+        createRetrofit(tokenStorage).create(AuthApi::class.java)
+
+    fun createTaskApi(tokenStorage: TokenStorage): TaskApi =
+        createRetrofit(tokenStorage).create(TaskApi::class.java)
 }
