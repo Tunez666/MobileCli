@@ -42,6 +42,8 @@ import com.tunez.lifetree.ui.components.NavigationSymbol
 import com.tunez.lifetree.viewmodel.notes.NotesError
 import com.tunez.lifetree.viewmodel.notes.NotesUiState
 import com.tunez.lifetree.viewmodel.notes.NotesViewModel
+import com.tunez.lifetree.ui.components.FormFieldShape
+import com.tunez.lifetree.ui.components.FormDialogShape
 
 private val tagPalette = listOf(
     null to "Без цвета",
@@ -109,6 +111,7 @@ internal fun TagPickerDialog(
     onDismiss: () -> Unit
 ) {
     AlertDialog(
+        shape = FormDialogShape,
         title = { Text("Теги заметки") },
         text = {
             if (tags.isEmpty()) Text("В этом пространстве пока нет тегов")
@@ -176,6 +179,7 @@ internal fun ManageTagsDialog(state: NotesUiState, model: NotesViewModel, onSign
             onConfirm = { model.deleteTag(deleting.id) { deleteId = null } }
         )
         else -> AlertDialog(
+            shape = FormDialogShape,
             title = { Text("Управление тегами") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -240,6 +244,7 @@ internal fun TagEditorDialog(
     } else tagPalette
 
     AlertDialog(
+        shape = FormDialogShape,
         title = { Text(if (tag == null) "Новый тег" else "Изменить тег") },
         text = {
             Column(
@@ -247,6 +252,7 @@ internal fun TagEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
+                    shape = FormFieldShape,
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Название") },

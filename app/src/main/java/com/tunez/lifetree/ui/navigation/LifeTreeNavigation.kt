@@ -43,12 +43,13 @@ object LifeTreeRoutes {
     const val SETTINGS = "settings"
     const val DASHBOARD_REFRESH = "dashboard_refresh"
     const val TASKS = "tasks"
-    const val TASKS_WITH_WORKSPACE = "tasks?workspaceId={workspaceId}"
+    const val TASKS_WITH_WORKSPACE = "tasks?workspaceId={workspaceId}&allStatuses={allStatuses}"
     const val NOTES_WITH_WORKSPACE = "notes?workspaceId={workspaceId}"
 
     fun notes(workspaceId: Int?): String = "notes?workspaceId=${workspaceId ?: 0}"
 
-    fun tasks(workspaceId: Int?): String = "tasks?workspaceId=${workspaceId ?: 0}"
+    fun tasks(workspaceId: Int?, allStatuses: Boolean = false): String =
+        "tasks?workspaceId=${workspaceId ?: 0}&allStatuses=$allStatuses"
 }
 
 @Composable
@@ -105,8 +106,8 @@ fun LifeTreeNavigation() {
                         onNavigateToNotes = { workspaceId ->
                             navController.navigate(LifeTreeRoutes.notes(workspaceId)) { launchSingleTop = true }
                         },
-                        onNavigateToTasks = { workspaceId ->
-                            navController.navigate(LifeTreeRoutes.tasks(workspaceId))
+                        onNavigateToTasks = { workspaceId, allStatuses ->
+                            navController.navigate(LifeTreeRoutes.tasks(workspaceId, allStatuses))
                         }
                     )
                 }
@@ -117,6 +118,10 @@ fun LifeTreeNavigation() {
                         navArgument("workspaceId") {
                             type = NavType.IntType
                             defaultValue = 0
+                        },
+                        navArgument("allStatuses") {
+                            type = NavType.BoolType
+                            defaultValue = false
                         }
                     )
                 ) { backStackEntry ->
@@ -124,6 +129,7 @@ fun LifeTreeNavigation() {
                         initialWorkspaceId = backStackEntry.arguments
                             ?.getInt("workspaceId")
                             ?.takeIf { it > 0 },
+                        initialAllStatuses = backStackEntry.arguments?.getBoolean("allStatuses") == true,
                         onNavigateSettings = {
                             navController.navigate(LifeTreeRoutes.SETTINGS) { launchSingleTop = true }
                         },

@@ -3,6 +3,7 @@ package com.tunez.lifetree.viewmodel.tasks
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tunez.lifetree.data.model.task.CreateTaskRequest
+import com.tunez.lifetree.data.model.task.CreateTaskResponse
 import com.tunez.lifetree.data.model.task.EditTaskRequest
 import com.tunez.lifetree.data.model.task.Task
 import com.tunez.lifetree.data.model.task.TaskStatus
@@ -28,7 +29,8 @@ data class TasksUiState(
     val operationSucceeded: Boolean = false,
     val error: String? = null,
     val statusFilter: String? = TaskStatus.IN_PROGRESS,
-    val isRefreshing: Boolean = false
+    val isRefreshing: Boolean = false,
+    val createdTask: CreateTaskResponse? = null
 ) {
     val visibleTasks: List<Task>
         get() = if (statusFilter == null) tasks else tasks.filter { it.status == statusFilter }
@@ -37,10 +39,11 @@ data class TasksUiState(
 class TasksViewModel(
     private val workspaceRepository: WorkspaceRepository,
     private val taskRepository: TaskRepository,
-    private val initialWorkspaceId: Int?
+    private val initialWorkspaceId: Int?,
+    initialAllStatuses: Boolean
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(TasksUiState())
+    private val _uiState = MutableStateFlow(TasksUiState(statusFilter = if (initialAllStatuses) null else TaskStatus.IN_PROGRESS))
     val uiState: StateFlow<TasksUiState> = _uiState.asStateFlow()
 
     init {
@@ -162,12 +165,13 @@ class TasksViewModel(
                 )
             }
             try {
-                taskRepository.createTask(workspaceId, request)
+                val created = taskRepository.createTask(workspaceId, request)
                 _uiState.update {
                     it.copy(
                         isSaving = false,
                         isLoadingTasks = it.selectedWorkspaceId == workspaceId,
-                        operationSucceeded = true
+                        operationSucceeded = true,
+                        createdTask = created
                     )
                 }
                 refreshTasksAfterMutation(workspaceId)
@@ -307,6 +311,15 @@ class TasksViewModel(
                 }
             }
         }
+    }
+
+    fun consumeCreatedTask() {
+        _uiState.update { it.copy(createdTask = null) }
+    }
+
+    fun showCreatedTask(task: CreateTaskResponse) {
+        if (_uiState.value.selectedWorkspaceId != task.workspaceId) selectWorkspace(task.workspaceId)
+        selectStatusFilter(task.status)
     }
 
     fun clearOperationSucceeded() {

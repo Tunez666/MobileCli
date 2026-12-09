@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.tunez.lifetree.viewmodel.notes.NoteEditorState
 import com.tunez.lifetree.viewmodel.notes.NotesUiState
 import com.tunez.lifetree.viewmodel.notes.NotesViewModel
+import com.tunez.lifetree.ui.components.FormFieldShape
 
 @Composable
 internal fun NoteEditor(state: NotesUiState, editor: NoteEditorState, model: NotesViewModel, onSignIn: () -> Unit) {
@@ -70,7 +71,7 @@ internal fun NoteEditor(state: NotesUiState, editor: NoteEditorState, model: Not
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Заголовок") },
             textStyle = MaterialTheme.typography.titleMedium,
-            shape = shape,
+            shape = FormFieldShape,
             colors = fieldColors,
             singleLine = true,
             enabled = !state.busy,
@@ -84,7 +85,7 @@ internal fun NoteEditor(state: NotesUiState, editor: NoteEditorState, model: Not
             onValueChange = { model.changeDraft { current -> current.copy(content = it) } },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Содержимое") },
-            shape = shape,
+            shape = FormFieldShape,
             colors = fieldColors,
             enabled = !state.busy,
             minLines = 8,

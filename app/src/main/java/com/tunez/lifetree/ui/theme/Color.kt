@@ -15,10 +15,10 @@ val LightSurfaceContainerHighest = Color(0xFFE5E9E2)
 val LightSurfaceDim = Color(0xFFE0E5DD)
 
 val LightText = Color(0xFF243028)
-val LightTextSecondary = Color(0xFF68786D)
+val LightTextSecondary = Color(0xFF5C6C61)
 val LightTextMuted = Color(0xFF8A968D)
 
-val LightAccent = Color(0xFF748F78)
+val LightAccent = Color(0xFF53735A)
 val LightAccentHover = Color(0xFF647D68)
 val LightAccentSoft = Color(0xFFE5EEE5)
 val LightAccentOnContainer = Color(0xFF304536)
@@ -59,7 +59,7 @@ val DarkBorderLight = Color(0xFF465149)
 // Status colors
 
 val Success = Color(0xFF66876D)
-val Error = Color(0xFFB85F57)
+val Error = Color(0xFFA64E48)
 val Warning = Color(0xFFAD7C3D)
 val Info = Color(0xFF5F8194)
 val DarkSuccess = Color(0xFFA3C1A5)

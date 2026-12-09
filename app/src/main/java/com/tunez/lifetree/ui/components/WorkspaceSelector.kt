@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tunez.lifetree.data.model.workspace.Workspace
+import com.tunez.lifetree.ui.components.LifeTreeMenu
 
 @Composable
 internal fun WorkspaceSelector(
@@ -69,7 +69,7 @@ internal fun WorkspaceSelector(
                 }
             }
         }
-        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+        LifeTreeMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
             workspaces.forEach { workspace ->
                 DropdownMenuItem(
                     text = { Text(workspace.name) },

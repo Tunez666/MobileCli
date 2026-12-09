@@ -30,6 +30,8 @@ import com.tunez.lifetree.viewmodel.settings.SettingsError
 import com.tunez.lifetree.viewmodel.settings.validEmail
 import com.tunez.lifetree.viewmodel.settings.validNewPassword
 import com.tunez.lifetree.viewmodel.settings.validUsername
+import com.tunez.lifetree.ui.components.FormFieldShape
+import com.tunez.lifetree.ui.components.FormDialogShape
 
 @Composable
 internal fun ProfileEditDialog(
@@ -60,7 +62,7 @@ internal fun ProfileEditDialog(
             onValueChange = { value = it },
             label = { Text(if (editEmail) "Новый адрес" else "Имя пользователя") },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = FormFieldShape,
             singleLine = true,
             enabled = !busy,
             keyboardOptions = KeyboardOptions(keyboardType = if (editEmail) KeyboardType.Email else KeyboardType.Text),
@@ -130,7 +132,7 @@ private fun PasswordField(
         onValueChange = onChange,
         label = { Text(label) },
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = FormFieldShape,
         enabled = !busy,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -145,6 +147,7 @@ private fun PasswordField(
 @Composable
 internal fun LogoutDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
+        shape = FormDialogShape,
         title = { Text("Выйти из аккаунта?") },
         onDismissRequest = onDismiss,
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
@@ -181,7 +184,7 @@ internal fun DeleteAccountDialog(
             onValueChange = { confirmation = it },
             label = { Text("Введите «$DELETE_ACCOUNT_CONFIRMATION»") },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = FormFieldShape,
             singleLine = true,
             enabled = !busy
         )
@@ -215,6 +218,7 @@ private fun SettingsDialogFrame(
 ) {
     val confirmEnabled = canConfirm && !busy && error?.expiredSession != true
     AlertDialog(
+        shape = FormDialogShape,
         title = { Text(title) },
         text = {
             Column(

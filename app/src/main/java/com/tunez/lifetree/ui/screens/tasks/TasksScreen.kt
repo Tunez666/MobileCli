@@ -1,7 +1,5 @@
 package com.tunez.lifetree.ui.screens.tasks
 
-import android.app.DatePickerDialog
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -19,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,8 +28,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -38,9 +38,14 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +74,8 @@ import com.tunez.lifetree.data.model.task.EditTaskRequest
 import com.tunez.lifetree.data.model.task.Task
 import com.tunez.lifetree.data.model.task.TaskStatus
 import com.tunez.lifetree.di.AppModule
+import com.tunez.lifetree.ui.components.LifeTreeMenuAction
+import com.tunez.lifetree.ui.components.MoreActionsButton
 import com.tunez.lifetree.ui.components.NavigationIcon
 import com.tunez.lifetree.ui.components.NavigationSymbol
 import com.tunez.lifetree.ui.components.RefreshPage
@@ -84,22 +91,26 @@ import com.tunez.lifetree.ui.theme.Warning
 import com.tunez.lifetree.viewmodel.tasks.TasksUiState
 import com.tunez.lifetree.viewmodel.tasks.TasksViewModel
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.tunez.lifetree.ui.components.LifeTreeMenu
+import com.tunez.lifetree.ui.components.FormFieldShape
+import com.tunez.lifetree.ui.components.FormDialogShape
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TasksScreen(
     initialWorkspaceId: Int?,
+    initialAllStatuses: Boolean,
     onNavigateDashboard: () -> Unit,
     onNavigateNotes: (Int?) -> Unit,
     onNavigateSettings: () -> Unit
 ) {
     val context = LocalContext.current
-    val factory = remember(context, initialWorkspaceId) {
-        AppModule.provideTasksViewModelFactory(context, initialWorkspaceId)
+    val factory = remember(context, initialWorkspaceId, initialAllStatuses) {
+        AppModule.provideTasksViewModelFactory(context, initialWorkspaceId, initialAllStatuses)
     }
     val viewModel: TasksViewModel = viewModel(factory = factory)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -120,6 +131,26 @@ fun TasksScreen(
     }
 
     var showCreateDialog by remember { mutableStateOf(false) }
+    var taskToReveal by rememberSaveable { mutableStateOf<Int?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(uiState.createdTask) {
+        val task = uiState.createdTask ?: return@LaunchedEffect
+        coroutineScope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(
+                message = "Задача создана",
+                actionLabel = "Показать",
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.uiState.first { !it.isRefreshing }
+                viewModel.showCreatedTask(task)
+                taskToReveal = task.id
+            }
+        }
+        viewModel.consumeCreatedTask()
+    }
     var taskToEdit by remember { mutableStateOf<Task?>(null) }
     var taskToDelete by remember { mutableStateOf<Task?>(null) }
 
@@ -160,7 +191,10 @@ fun TasksScreen(
             }
         }
     ) {
-        Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbar) }
+        ) { innerPadding ->
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -190,6 +224,8 @@ fun TasksScreen(
                 ) {
                     TasksContent(
                         uiState = uiState,
+                        taskToReveal = taskToReveal,
+                        onTaskRevealed = { taskToReveal = null },
                         modifier = Modifier
                             .fillMaxSize(),
                         showSidebarToggle = !isWide || !isSidebarVisible,
@@ -252,6 +288,7 @@ fun TasksScreen(
 
     taskToDelete?.let { task ->
         AlertDialog(
+            shape = FormDialogShape,
             onDismissRequest = { if (!uiState.isSaving) taskToDelete = null },
             title = { Text("Удалить задачу?") },
             text = {
@@ -288,6 +325,8 @@ fun TasksScreen(
 @Composable
 private fun TasksContent(
     uiState: TasksUiState,
+    taskToReveal: Int?,
+    onTaskRevealed: () -> Unit,
     modifier: Modifier = Modifier,
     showSidebarToggle: Boolean,
     onToggleSidebar: () -> Unit,
@@ -300,6 +339,16 @@ private fun TasksContent(
     onRetry: () -> Unit
 ) {
     val visibleTasks = uiState.visibleTasks
+    val taskListState = rememberLazyListState()
+    LaunchedEffect(taskToReveal, visibleTasks, uiState.isLoadingTasks) {
+        if (taskToReveal != null && !uiState.isLoadingTasks) {
+            val index = visibleTasks.indexOfFirst { it.id == taskToReveal }
+            if (index >= 0) {
+                taskListState.animateScrollToItem(index)
+                onTaskRevealed()
+            }
+        }
+    }
     val hasScrollableList = visibleTasks.isNotEmpty() &&
         (uiState.isRefreshing || (!uiState.isLoadingTasks && !uiState.isLoadingWorkspaces))
     Column(
@@ -365,9 +414,11 @@ private fun TasksContent(
                     uiState.isRefreshing && visibleTasks.isEmpty() -> Unit
                     visibleTasks.isEmpty() -> EmptyTasksCard(
                         hasTasks = uiState.tasks.isNotEmpty(),
+                        onShowAll = { onSelectStatus(null) },
                         onCreateTask = onCreateTask
                     )
                     else -> LazyColumn(
+                        state = taskListState,
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -407,7 +458,7 @@ private fun TaskStatusFilter(status: String?, onSelect: (String?) -> Unit) {
             Spacer(Modifier.width(8.dp))
             NavigationIcon(NavigationSymbol.ChevronDown)
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        LifeTreeMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             listOf(null, TaskStatus.TODO, TaskStatus.IN_PROGRESS, TaskStatus.DONE).forEach { option ->
                 val selected = option == status
                 DropdownMenuItem(
@@ -447,7 +498,10 @@ private fun TaskCard(
     onStatusChange: (String) -> Unit
 ) {
     val isDone = task.status == TaskStatus.DONE
+    var menu by remember(task.id) { mutableStateOf(false) }
     Card(
+        onClick = onEdit,
+        enabled = isEnabled,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
@@ -478,11 +532,19 @@ private fun TaskCard(
                     textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
                 )
                 Spacer(Modifier.width(10.dp))
-                TaskStatusPicker(
-                    status = task.status,
-                    enabled = isEnabled,
-                    onStatusChange = onStatusChange
-                )
+                Box {
+                    MoreActionsButton("Действия с задачей", { menu = true }, enabled = isEnabled)
+                    LifeTreeMenu(expanded = menu && isEnabled, onDismissRequest = { menu = false }) {
+                        LifeTreeMenuAction("Изменить", NavigationSymbol.Edit, onClick = {
+                            menu = false
+                            onEdit()
+                        })
+                        LifeTreeMenuAction("Удалить", NavigationSymbol.Delete, destructive = true, onClick = {
+                            menu = false
+                            onDelete()
+                        })
+                    }
+                }
             }
             task.description?.takeIf(String::isNotBlank)?.let { description ->
                 Text(
@@ -504,19 +566,9 @@ private fun TaskCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isWorking) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                TextButton(onClick = onEdit, enabled = isEnabled) { Text("Изменить") }
-                TextButton(onClick = onDelete, enabled = isEnabled) {
-                    Text("Удалить", color = MaterialTheme.colorScheme.error)
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TaskStatusPicker(status = task.status, enabled = isEnabled, onStatusChange = onStatusChange)
+                if (isWorking) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
     }
@@ -535,7 +587,7 @@ private fun TaskStatusPicker(
             TaskStatusBadge(status)
             Text(" ▾")
         }
-        DropdownMenu(
+        LifeTreeMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
@@ -657,7 +709,7 @@ private fun EmptyWorkspacesCard() {
 }
 
 @Composable
-private fun EmptyTasksCard(hasTasks: Boolean, onCreateTask: () -> Unit) {
+private fun EmptyTasksCard(hasTasks: Boolean, onShowAll: () -> Unit, onCreateTask: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -682,7 +734,8 @@ private fun EmptyTasksCard(hasTasks: Boolean, onCreateTask: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TextButton(onClick = onCreateTask) { Text("Создать задачу") }
+            if (hasTasks) TextButton(onClick = onShowAll) { Text("Показать все задачи") }
+            else TextButton(onClick = onCreateTask) { Text("Создать задачу") }
         }
     }
 }
@@ -695,7 +748,6 @@ private fun TaskEditorDialog(
     onDismiss: () -> Unit,
     onSave: (TaskFormData) -> Unit
 ) {
-    val context = LocalContext.current
     var name by remember(task?.id) { mutableStateOf(task?.name.orEmpty()) }
     var description by remember(task?.id) { mutableStateOf(task?.description.orEmpty()) }
     var startDate by remember(task?.id) { mutableStateOf(task?.start_date) }
@@ -705,6 +757,7 @@ private fun TaskEditorDialog(
     val validDescription = description.length <= 500
 
     AlertDialog(
+        shape = FormDialogShape,
         onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text(if (task == null) "Новая задача" else "Изменить задачу") },
         text = {
@@ -715,6 +768,7 @@ private fun TaskEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
+                    shape = FormFieldShape,
                     value = name,
                     onValueChange = { name = it.take(100) },
                     label = { Text("Название") },
@@ -727,6 +781,7 @@ private fun TaskEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    shape = FormFieldShape,
                     value = description,
                     onValueChange = { description = it.take(500) },
                     label = { Text("Описание") },
@@ -739,13 +794,11 @@ private fun TaskEditorDialog(
                 DateChooser(
                     label = "Начало",
                     date = startDate,
-                    context = context,
                     onDateSelected = { startDate = it }
                 )
                 DateChooser(
                     label = "Завершение",
                     date = dueDate,
-                    context = context,
                     onDateSelected = { dueDate = it }
                 )
                 Row(
@@ -797,13 +850,14 @@ private data class TaskFormData(
     val allDay: Boolean
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DateChooser(
     label: String,
     date: String?,
-    context: Context,
     onDateSelected: (String?) -> Unit
 ) {
+    var showPicker by rememberSaveable { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -812,38 +866,38 @@ private fun DateChooser(
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(date?.let(::formatTaskDate) ?: "Не задано", style = MaterialTheme.typography.bodyMedium)
         }
-        TextButton(onClick = { showDatePicker(context, date, onDateSelected) }) {
+        TextButton(onClick = { showPicker = true }) {
             Text(if (date == null) "Выбрать" else "Изменить")
         }
         if (date != null) {
             TextButton(onClick = { onDateSelected(null) }) { Text("Очистить") }
         }
     }
-}
-
-private fun showDatePicker(
-    context: Context,
-    currentDate: String?,
-    onDateSelected: (String?) -> Unit
-) {
-    val utc = TimeZone.getTimeZone("UTC")
-    val calendar = Calendar.getInstance(utc)
-    currentDate?.let { value ->
-        runCatching {
-            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-                timeZone = utc
-            }.parse(value)
-        }.getOrNull()?.let { calendar.time = it }
+    if (showPicker) {
+        val format = remember {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        }
+        val selected = remember(date) { date?.let { runCatching { format.parse(it.take(10))?.time }.getOrNull() } }
+        val picker = rememberDatePickerState(initialSelectedDateMillis = selected)
+        DatePickerDialog(
+            onDismissRequest = { showPicker = false },
+            shape = FormDialogShape,
+            confirmButton = {
+                TextButton(
+                    enabled = picker.selectedDateMillis != null,
+                    onClick = {
+                        picker.selectedDateMillis?.let { millis ->
+                            onDateSelected(format.format(java.util.Date(millis)) + "T00:00:00.000Z")
+                        }
+                        showPicker = false
+                    }
+                ) { Text("Выбрать") }
+            },
+            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("Отмена") } }
+        ) {
+            DatePicker(state = picker, title = null, headline = null)
+        }
     }
-    DatePickerDialog(
-        context,
-        { _, year, month, day ->
-            onDateSelected(String.format(Locale.US, "%04d-%02d-%02dT00:00:00.000Z", year, month + 1, day))
-        },
-        calendar.get(Calendar.YEAR),
-        calendar.get(Calendar.MONTH),
-        calendar.get(Calendar.DAY_OF_MONTH)
-    ).show()
 }
 
 private fun formatTaskDate(value: String): String {

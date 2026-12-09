@@ -30,6 +30,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tunez.lifetree.viewmodel.auth.LoginViewModel
+import com.tunez.lifetree.ui.components.FormFieldShape
 
 @Composable
 fun LoginScreen(
@@ -104,7 +105,7 @@ fun LoginScreen(
                 },
                 singleLine = true,
                 enabled = !uiState.isLoading,
-                shape = RoundedCornerShape(18.dp),
+                shape = FormFieldShape,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
@@ -125,7 +126,7 @@ fun LoginScreen(
                 singleLine = true,
                 enabled = !uiState.isLoading,
                 visualTransformation = PasswordVisualTransformation(),
-                shape = RoundedCornerShape(18.dp),
+                shape = FormFieldShape,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,

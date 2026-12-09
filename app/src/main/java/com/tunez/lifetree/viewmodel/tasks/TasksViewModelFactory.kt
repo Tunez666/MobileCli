@@ -8,7 +8,8 @@ import com.tunez.lifetree.data.repository.WorkspaceRepository
 class TasksViewModelFactory(
     private val workspaceRepository: WorkspaceRepository,
     private val taskRepository: TaskRepository,
-    private val initialWorkspaceId: Int?
+    private val initialWorkspaceId: Int?,
+    private val initialAllStatuses: Boolean
 ) : ViewModelProvider.Factory {
 
     @Suppress("UNCHECKED_CAST")
@@ -17,7 +18,8 @@ class TasksViewModelFactory(
             return TasksViewModel(
                 workspaceRepository = workspaceRepository,
                 taskRepository = taskRepository,
-                initialWorkspaceId = initialWorkspaceId
+                initialWorkspaceId = initialWorkspaceId,
+                initialAllStatuses = initialAllStatuses
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")

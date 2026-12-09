@@ -122,12 +122,14 @@ object AppModule {
 
     fun provideTasksViewModelFactory(
         context: Context,
-        initialWorkspaceId: Int?
+        initialWorkspaceId: Int?,
+        initialAllStatuses: Boolean
     ): TasksViewModelFactory {
         return TasksViewModelFactory(
             workspaceRepository = provideWorkspaceRepository(context),
             taskRepository = provideTaskRepository(context),
-            initialWorkspaceId = initialWorkspaceId
+            initialWorkspaceId = initialWorkspaceId,
+            initialAllStatuses = initialAllStatuses
         )
     }
 }

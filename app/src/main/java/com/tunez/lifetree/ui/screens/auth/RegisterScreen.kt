@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tunez.lifetree.viewmodel.auth.RegisterViewModel
 import com.tunez.lifetree.viewmodel.auth.RegisterViewModelFactory
+import com.tunez.lifetree.ui.components.FormFieldShape
 
 @Composable
 fun RegisterScreen(
@@ -103,7 +104,7 @@ fun RegisterScreen(
                     Text("Имя")
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp),
+                shape = FormFieldShape,
                 enabled = !uiState.isLoading
             )
 
@@ -117,7 +118,7 @@ fun RegisterScreen(
                     Text("Email")
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp),
+                shape = FormFieldShape,
                 enabled = !uiState.isLoading
             )
 
@@ -132,7 +133,7 @@ fun RegisterScreen(
                 },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
-                shape = RoundedCornerShape(18.dp),
+                shape = FormFieldShape,
                 enabled = !uiState.isLoading
             )
 
@@ -147,7 +148,7 @@ fun RegisterScreen(
                 },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
-                shape = RoundedCornerShape(18.dp),
+                shape = FormFieldShape,
                 enabled = !uiState.isLoading
             )
 

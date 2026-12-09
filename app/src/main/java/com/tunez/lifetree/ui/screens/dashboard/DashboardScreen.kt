@@ -27,8 +27,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
@@ -38,7 +36,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
@@ -68,6 +66,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tunez.lifetree.R
 import com.tunez.lifetree.data.model.workspace.Workspace
 import com.tunez.lifetree.di.AppModule
+import com.tunez.lifetree.ui.components.LifeTreeMenuAction
+import com.tunez.lifetree.ui.components.MoreActionsButton
 import com.tunez.lifetree.ui.components.NavigationIcon
 import com.tunez.lifetree.ui.components.NavigationSymbol
 import com.tunez.lifetree.ui.components.RefreshPage
@@ -79,11 +79,14 @@ import com.tunez.lifetree.viewmodel.dashboard.WorkspaceChangeState
 import com.tunez.lifetree.viewmodel.dashboard.WorkspaceTaskPreviewState
 import kotlinx.coroutines.launch
 import java.time.LocalTime
+import com.tunez.lifetree.ui.components.LifeTreeMenu
+import com.tunez.lifetree.ui.components.FormFieldShape
+import com.tunez.lifetree.ui.components.FormDialogShape
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
-    onNavigateToTasks: (Int?) -> Unit,
+    onNavigateToTasks: (Int?, Boolean) -> Unit,
     onNavigateToNotes: (Int?) -> Unit,
     onNavigateToSettings: () -> Unit,
     refreshToken: Long = 0L
@@ -184,7 +187,7 @@ fun DashboardScreen(
                         onDashboardClick = closeDrawer,
                         onTasksClick = {
                             closeDrawer()
-                            onNavigateToTasks(selectedWorkspaceId)
+                            onNavigateToTasks(selectedWorkspaceId, false)
                         },
                         onNotesClick = {
                             closeDrawer()
@@ -248,7 +251,7 @@ fun DashboardScreen(
                     onWorkspaceClick = { viewModel.selectWorkspace(it.id) },
                     onWorkspaceAction = onWorkspaceAction,
                     onRetry = viewModel::loadDashboard,
-                    onNavigateToTasks = onNavigateToTasks,
+                    onNavigateToTasks = { id -> onNavigateToTasks(id, true) },
                     onRetryWorkspacePreview = viewModel::retryWorkspacePreview
                 )
             }
@@ -287,6 +290,7 @@ private fun WorkspaceActionDialog(
     val renaming = action == WorkspaceAction.Rename
     val validName = name.trim().length in 3..100
     AlertDialog(
+        shape = FormDialogShape,
         onDismissRequest = { if (!saving) onDismiss() },
         title = {
             Text(stringResource(if (renaming) R.string.workspace_rename else R.string.workspace_delete_title))
@@ -294,7 +298,8 @@ private fun WorkspaceActionDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (renaming) {
-                    TextField(
+                    OutlinedTextField(
+                        shape = FormFieldShape,
                         value = name,
                         onValueChange = onNameChange,
                         enabled = !saving,
@@ -394,7 +399,7 @@ private fun TabletLayout(
     onWorkspaceClick: (Workspace) -> Unit,
     onWorkspaceAction: (Workspace, WorkspaceAction) -> Unit,
     onRetry: () -> Unit,
-    onNavigateToTasks: (Int?) -> Unit,
+    onNavigateToTasks: (Int?, Boolean) -> Unit,
     onRetryWorkspacePreview: (Int) -> Unit
 ) {
     Box(modifier = androidx.compose.ui.Modifier
@@ -412,7 +417,7 @@ private fun TabletLayout(
                     onCreateWorkspaceClick = onCreateWorkspaceClick,
                     selectedSection = "dashboard",
                     onDashboardClick = {},
-                    onTasksClick = { onNavigateToTasks(selectedWorkspaceId) },
+                    onTasksClick = { onNavigateToTasks(selectedWorkspaceId, false) },
                     onNotesClick = { onNavigateToNotes(selectedWorkspaceId) },
                     onSettingsClick = onNavigateToSettings,
                     onCloseClick = onHideSidebar
@@ -443,7 +448,7 @@ private fun TabletLayout(
                         onWorkspaceClick = onWorkspaceClick,
                         onWorkspaceAction = onWorkspaceAction,
                         onRetry = onRetry,
-                        onNavigateToTasks = onNavigateToTasks,
+                        onNavigateToTasks = { id -> onNavigateToTasks(id, true) },
                         onRetryWorkspacePreview = onRetryWorkspacePreview,
                         isTablet = true,
                         modifier = Modifier.weight(1f)
@@ -651,31 +656,36 @@ private fun WorkspaceCard(
                 )
                 .padding(20.dp)
         ) {
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                WorkspaceAction.entries.forEach { action ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(action.label)) },
-                        onClick = {
-                            menuExpanded = false
-                            onAction(action)
-                        }
-                    )
-                }
-            }
             Column(
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = workspace.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = workspace.name,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                    Box {
+                        MoreActionsButton(stringResource(R.string.workspace_actions), { menuExpanded = true })
+                        LifeTreeMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                            WorkspaceAction.entries.forEach { action ->
+                                LifeTreeMenuAction(
+                                    label = stringResource(action.label),
+                                    symbol = if (action == WorkspaceAction.Delete) NavigationSymbol.Delete else NavigationSymbol.Edit,
+                                    destructive = action == WorkspaceAction.Delete,
+                                    onClick = {
+                                        menuExpanded = false
+                                        onAction(action)
+                                    }
+                                )
+                            }
+                        }
                     }
-                )
+                }
                 workspace.description?.takeIf { it.isNotBlank() }?.let { description ->
                     Text(
                         text = description,
@@ -1055,6 +1065,7 @@ fun CreateWorkspaceDialog(
     val isCreating = createWorkspaceState is CreateWorkspaceUiState.Loading
 
     AlertDialog(
+        shape = FormDialogShape,
         onDismissRequest = { if (!isCreating) onDismiss() },
         confirmButton = {
             TextButton(
@@ -1092,7 +1103,8 @@ fun CreateWorkspaceDialog(
                     .padding(top = 8.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                androidx.compose.material3.TextField(
+                OutlinedTextField(
+                    shape = FormFieldShape,
                     value = name.value,
                     onValueChange = { name.value = it },
                     label = { Text("Название *") },
@@ -1106,7 +1118,8 @@ fun CreateWorkspaceDialog(
                         }
                     }
                 )
-                androidx.compose.material3.TextField(
+                OutlinedTextField(
+                    shape = FormFieldShape,
                     value = description.value,
                     onValueChange = { description.value = it },
                     label = { Text("Описание (необязательно)") },

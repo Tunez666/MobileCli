@@ -23,21 +23,20 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,13 +45,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tunez.lifetree.data.model.note.Note
 import com.tunez.lifetree.di.AppModule
+import com.tunez.lifetree.ui.components.AdaptivePageNavigation
+import com.tunez.lifetree.ui.components.FormFieldShape
+import com.tunez.lifetree.ui.components.LifeTreeMenuAction
+import com.tunez.lifetree.ui.components.MoreActionsButton
+import com.tunez.lifetree.ui.components.NavigationIcon
+import com.tunez.lifetree.ui.components.NavigationSymbol
 import com.tunez.lifetree.ui.components.RefreshPage
 import com.tunez.lifetree.ui.components.WorkspaceSelector
 import com.tunez.lifetree.ui.screens.dashboard.SidebarNavigation
@@ -61,6 +71,8 @@ import com.tunez.lifetree.viewmodel.notes.NotesError
 import com.tunez.lifetree.viewmodel.notes.NotesUiState
 import com.tunez.lifetree.viewmodel.notes.NotesViewModel
 import kotlinx.coroutines.launch
+import com.tunez.lifetree.ui.components.LifeTreeMenu
+import com.tunez.lifetree.ui.components.FormDialogShape
 
 private enum class NotesDestination { Back, Dashboard, Tasks, Notes, Settings, SignIn }
 
@@ -82,12 +94,18 @@ fun NotesScreen(
     val state by model.state.collectAsStateWithLifecycle()
     val editor = state.editor
     var pendingDestination by rememberSaveable { mutableStateOf<NotesDestination?>(null) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(state.workspaceId) { mutableStateOf("") }
     var manageTags by rememberSaveable(state.workspaceId) { mutableStateOf(false) }
     var deleteId by rememberSaveable(state.workspaceId) { mutableStateOf<Int?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
-    val openDrawer: () -> Unit = { drawerScope.launch { drawerState.open() } }
-    val closeDrawer: () -> Unit = { drawerScope.launch { drawerState.close() } }
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    var sidebarVisible by rememberSaveable { mutableStateOf(true) }
+    val openDrawer: () -> Unit = {
+        if (wide) sidebarVisible = !sidebarVisible else drawerScope.launch { drawerState.open() }
+    }
+    val closeDrawer: () -> Unit = { if (!wide) drawerScope.launch { drawerState.close() } }
 
     fun navigate(destination: NotesDestination) {
         when (destination) {
@@ -110,36 +128,43 @@ fun NotesScreen(
 
     val signIn: () -> Unit = { requestNavigation(NotesDestination.SignIn) }
     BackHandler {
-        if (drawerState.isOpen) closeDrawer() else requestNavigation(NotesDestination.Back)
+        when {
+            !wide && drawerState.isOpen -> closeDrawer()
+            editor == null && searchOpen -> {
+                searchOpen = false
+                searchQuery = ""
+            }
+            else -> requestNavigation(NotesDestination.Back)
+        }
     }
 
-    ModalNavigationDrawer(
+    AdaptivePageNavigation(
+        wide = wide,
+        sidebarVisible = sidebarVisible,
         drawerState = drawerState,
         gesturesEnabled = !state.saving,
-        drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.width(280.dp)) {
-                SidebarNavigation(
-                    onCreateWorkspaceClick = null,
-                    selectedSection = "notes",
-                    onDashboardClick = {
-                        closeDrawer()
-                        requestNavigation(NotesDestination.Dashboard)
-                    },
-                    onTasksClick = {
-                        closeDrawer()
-                        requestNavigation(NotesDestination.Tasks)
-                    },
-                    onNotesClick = {
-                        closeDrawer()
-                        requestNavigation(NotesDestination.Notes)
-                    },
-                    onSettingsClick = {
-                        closeDrawer()
-                        requestNavigation(NotesDestination.Settings)
-                    },
-                    onCloseClick = closeDrawer
-                )
-            }
+        sidebar = {
+            SidebarNavigation(
+                onCreateWorkspaceClick = null,
+                selectedSection = "notes",
+                onDashboardClick = {
+                    closeDrawer()
+                    requestNavigation(NotesDestination.Dashboard)
+                },
+                onTasksClick = {
+                    closeDrawer()
+                    requestNavigation(NotesDestination.Tasks)
+                },
+                onNotesClick = {
+                    closeDrawer()
+                    requestNavigation(NotesDestination.Notes)
+                },
+                onSettingsClick = {
+                    closeDrawer()
+                    requestNavigation(NotesDestination.Settings)
+                },
+                onCloseClick = { if (wide) sidebarVisible = false else closeDrawer() }
+            )
         }
     ) {
         Scaffold(
@@ -163,6 +188,18 @@ fun NotesScreen(
                                 onClick = model::saveNote,
                                 enabled = !state.busy && editor.draft?.validTitle == true
                             ) { Text("Сохранить") }
+                        } else if (state.workspaceId != null) {
+                            IconButton(
+                                onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) searchQuery = ""
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (searchOpen) "Закрыть поиск" else "Поиск заметок"
+                                }
+                            ) {
+                                NavigationIcon(if (searchOpen) NavigationSymbol.Close else NavigationSymbol.Search)
+                            }
                         }
                     }
                 )
@@ -181,6 +218,8 @@ fun NotesScreen(
                         NotesList(
                             state = state,
                             model = model,
+                            searchQuery = searchQuery.takeIf { searchOpen },
+                            onSearchQueryChange = { searchQuery = it },
                             onManageTags = {
                                 model.clearError()
                                 manageTags = true
@@ -244,19 +283,39 @@ fun NotesScreen(
 private fun NotesList(
     state: NotesUiState,
     model: NotesViewModel,
+    searchQuery: String?,
+    onSearchQueryChange: (String) -> Unit,
     onManageTags: () -> Unit,
     onDelete: (Int) -> Unit,
     showError: Boolean,
     onSignIn: () -> Unit
 ) {
+    val query = searchQuery?.trim().orEmpty()
+    val visibleNotes = remember(state.notes, query) {
+        if (query.isEmpty()) state.notes else state.notes.filter { note ->
+            note.title.contains(query, ignoreCase = true) || note.content.contains(query, ignoreCase = true)
+        }
+    }
     Column(
         Modifier.widthIn(max = 1100.dp).fillMaxSize()
-            .then(if (state.notes.isEmpty()) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+            .then(if (visibleNotes.isEmpty()) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (state.workspaces.isNotEmpty()) {
             WorkspaceSelector(state.workspaces, state.workspaceId, model::selectWorkspace, enabled = !state.busy)
+        }
+        if (searchQuery != null && state.workspaceId != null) {
+            val searchFocus = remember { FocusRequester() }
+            LaunchedEffect(searchFocus) { searchFocus.requestFocus() }
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                label = { Text("Поиск по названию и тексту") },
+                shape = FormFieldShape,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus)
+            )
         }
         if (state.workspaceId != null) {
             Row(
@@ -296,13 +355,13 @@ private fun NotesList(
         }
         if (state.busy && !state.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
         when {
-            state.notes.isNotEmpty() -> LazyVerticalGrid(
+            visibleNotes.isNotEmpty() -> LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 300.dp),
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(state.notes, key = { it.id }) { note ->
+                items(visibleNotes, key = { it.id }) { note ->
                     NoteCard(
                         note = note,
                         enabled = !state.busy,
@@ -314,7 +373,16 @@ private fun NotesList(
             }
             !state.loaded || state.loading -> Unit
             state.workspaceId == null -> EmptyNotesCard("Создайте рабочее пространство на дашборде")
-            state.tagId != null -> EmptyNotesCard("Нет заметок с выбранным тегом")
+            query.isNotEmpty() && state.notes.isNotEmpty() -> EmptyNotesCard(
+                "По этому запросу ничего не найдено",
+                "Очистить поиск",
+                { onSearchQueryChange("") }
+            )
+            state.tagId != null -> EmptyNotesCard(
+                "Нет заметок с выбранным тегом",
+                "Сбросить фильтр",
+                { model.selectTag(null) }
+            )
             else -> EmptyNotesCard("В этом пространстве пока нет заметок")
         }
     }
@@ -345,7 +413,36 @@ private fun NoteCard(note: Note, enabled: Boolean, onEdit: () -> Unit, onPin: ()
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                Text(note.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        note.title,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Box {
+                        MoreActionsButton("Действия с заметкой", { menu = true }, enabled = enabled)
+                        LifeTreeMenu(expanded = menu && enabled, onDismissRequest = { menu = false }) {
+                            LifeTreeMenuAction("Редактировать", NavigationSymbol.Edit, onClick = {
+                                menu = false
+                                onEdit()
+                            })
+                            LifeTreeMenuAction(
+                                if (note.isPinned) "Открепить" else "Закрепить",
+                                NavigationSymbol.Pin,
+                                onClick = {
+                                    menu = false
+                                    onPin()
+                                }
+                            )
+                            LifeTreeMenuAction("Удалить", NavigationSymbol.Delete, destructive = true, onClick = {
+                                menu = false
+                                onDelete()
+                            })
+                        }
+                    }
+                }
                 if (note.content.isNotEmpty()) {
                     Text(
                         note.content,
@@ -357,26 +454,21 @@ private fun NoteCard(note: Note, enabled: Boolean, onEdit: () -> Unit, onPin: ()
                 }
                 NoteTagStrip(note.tags.map { it.tag })
             }
-            DropdownMenu(expanded = menu && enabled, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Редактировать") }, onClick = { menu = false; onEdit() })
-                DropdownMenuItem(
-                    text = { Text(if (note.isPinned) "Открепить" else "Закрепить") },
-                    onClick = { menu = false; onPin() }
-                )
-                DropdownMenuItem(text = { Text("Удалить") }, onClick = { menu = false; onDelete() })
-            }
         }
     }
 }
 
 @Composable
-private fun EmptyNotesCard(message: String) {
+private fun EmptyNotesCard(message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Text(message, Modifier.padding(24.dp), style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(message, style = MaterialTheme.typography.titleMedium)
+            if (actionLabel != null && onAction != null) TextButton(onClick = onAction) { Text(actionLabel) }
+        }
     }
 }
 
@@ -405,6 +497,7 @@ internal fun ConfirmNotesAction(
     onConfirm: () -> Unit
 ) {
     AlertDialog(
+        shape = FormDialogShape,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

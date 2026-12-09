@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -24,8 +23,6 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -44,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tunez.lifetree.R
 import com.tunez.lifetree.data.model.user.User
 import com.tunez.lifetree.di.AppModule
+import com.tunez.lifetree.ui.components.AdaptivePageNavigation
 import com.tunez.lifetree.ui.components.RefreshPage
 import com.tunez.lifetree.ui.screens.dashboard.SidebarNavigation
 import com.tunez.lifetree.ui.screens.dashboard.SidebarToggleButton
@@ -82,7 +81,9 @@ fun SettingsScreen(
     val snackbar = remember { SnackbarHostState() }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val closeDrawer: () -> Unit = { scope.launch { drawer.close() } }
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    var sidebarVisible by rememberSaveable { mutableStateOf(true) }
+    val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.close() } }
     val profileEditable = profile != null && !state.busy && state.loadError?.expiredSession != true
 
     LaunchedEffect(state.profile) {
@@ -101,7 +102,7 @@ fun SettingsScreen(
         }
     }
     BackHandler {
-        if (drawer.isOpen) closeDrawer() else if (!state.busy) onBack()
+        if (!wide && drawer.isOpen) closeDrawer() else if (!state.busy) onBack()
     }
 
     fun openDialog(target: SettingsDialog) {
@@ -116,21 +117,21 @@ fun SettingsScreen(
         if (!state.busy) action()
     }
 
-    ModalNavigationDrawer(
+    AdaptivePageNavigation(
+        wide = wide,
+        sidebarVisible = sidebarVisible,
         drawerState = drawer,
         gesturesEnabled = !state.busy,
-        drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.width(280.dp)) {
-                SidebarNavigation(
-                    onCreateWorkspaceClick = null,
-                    selectedSection = "settings",
-                    onDashboardClick = { navigate(onDashboard) },
-                    onTasksClick = { navigate(onTasks) },
-                    onNotesClick = { navigate(onNotes) },
-                    onSettingsClick = closeDrawer,
-                    onCloseClick = closeDrawer
-                )
-            }
+        sidebar = {
+            SidebarNavigation(
+                onCreateWorkspaceClick = null,
+                selectedSection = "settings",
+                onDashboardClick = { navigate(onDashboard) },
+                onTasksClick = { navigate(onTasks) },
+                onNotesClick = { navigate(onNotes) },
+                onSettingsClick = closeDrawer,
+                onCloseClick = { if (wide) sidebarVisible = false else closeDrawer() }
+            )
         }
     ) {
         Scaffold(
@@ -138,7 +139,11 @@ fun SettingsScreen(
                 TopAppBar(
                     title = { Text("Настройки") },
                     navigationIcon = {
-                        SidebarToggleButton(onClick = { if (!state.busy) scope.launch { drawer.open() } })
+                        SidebarToggleButton(onClick = {
+                            if (!state.busy) {
+                                if (wide) sidebarVisible = !sidebarVisible else scope.launch { drawer.open() }
+                            }
+                        })
                     }
                 )
             },
