@@ -79,6 +79,12 @@ object ApiClient {
     fun createAuthApi(tokenStorage: TokenStorage): AuthApi =
         createRetrofit(tokenStorage).create(AuthApi::class.java)
 
+    fun createUsersApi(tokenStorage: TokenStorage): UsersApi =
+        createRetrofit(tokenStorage).create(UsersApi::class.java)
+
+    fun createNotesApi(tokenStorage: TokenStorage): NotesApi =
+        createRetrofit(tokenStorage).create(NotesApi::class.java)
+
     fun createTaskApi(tokenStorage: TokenStorage): TaskApi =
         createRetrofit(tokenStorage).create(TaskApi::class.java)
 }

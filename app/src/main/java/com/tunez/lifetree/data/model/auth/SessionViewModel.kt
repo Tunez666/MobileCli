@@ -2,6 +2,7 @@ package com.tunez.lifetree.viewmodel.auth
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tunez.lifetree.data.model.user.User
 import com.tunez.lifetree.data.repository.AuthRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,7 +15,9 @@ enum class SessionState {
     CHECKING,
     AUTHENTICATED,
     UNAUTHENTICATED,
-    UNAVAILABLE
+    UNAVAILABLE,
+    SIGNING_OUT,
+    SIGN_OUT_FAILED
 }
 
 internal fun isInvalidSessionStatus(httpStatusCode: Int?): Boolean =
@@ -29,6 +32,12 @@ class SessionViewModel(
 
     val sessionState: StateFlow<SessionState> =
         _sessionState.asStateFlow()
+
+    private val _profile = MutableStateFlow<User?>(null)
+    val profile = _profile.asStateFlow()
+
+    var loginAfterSignOut = false
+        private set
 
     init {
         checkSession()
@@ -71,15 +80,30 @@ class SessionViewModel(
     }
 
     fun markAuthenticated() {
+        loginAfterSignOut = false
         _sessionState.value = SessionState.AUTHENTICATED
     }
 
-    fun logout() {
-        viewModelScope.launch {
-            authRepository.logout()
+    fun updateProfile(user: User) {
+        if (_sessionState.value == SessionState.AUTHENTICATED) {
+            _profile.value = user
+        }
+    }
 
-            _sessionState.value =
-                SessionState.UNAUTHENTICATED
+    fun logout() {
+        if (_sessionState.value == SessionState.SIGNING_OUT || _sessionState.value == SessionState.UNAUTHENTICATED) return
+        loginAfterSignOut = true
+        _profile.value = null
+        _sessionState.value = SessionState.SIGNING_OUT
+        viewModelScope.launch {
+            try {
+                authRepository.logout()
+                _sessionState.value = SessionState.UNAUTHENTICATED
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _sessionState.value = SessionState.SIGN_OUT_FAILED
+            }
         }
     }
 }

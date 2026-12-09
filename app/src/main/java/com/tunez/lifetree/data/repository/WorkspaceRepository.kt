@@ -5,6 +5,8 @@ import com.tunez.lifetree.data.model.dashboard.DashboardResponse
 import com.tunez.lifetree.data.model.workspace.Workspace
 import com.tunez.lifetree.data.model.workspace.WorkspaceCreateRequest
 import com.tunez.lifetree.data.model.workspace.WorkspaceCreateResponse
+import com.tunez.lifetree.data.model.workspace.WorkspaceRenameRequest
+import com.tunez.lifetree.data.model.workspace.WorkspaceUpdateResponse
 
 class WorkspaceRepository(
     private val workspaceApi: WorkspaceApi
@@ -27,15 +29,11 @@ class WorkspaceRepository(
         return workspaceApi.getWorkspace(id)
     }
 
-    suspend fun updateWorkspace(
+    suspend fun renameWorkspace(
         id: Int,
-        name: String,
-        description: String?
-    ): Workspace {
-        return workspaceApi.updateWorkspace(
-            id = id,
-            WorkspaceCreateRequest(name = name, description = description)
-        )
+        name: String
+    ): WorkspaceUpdateResponse {
+        return workspaceApi.renameWorkspace(id, WorkspaceRenameRequest(name))
     }
 
     suspend fun deleteWorkspace(id: Int) {

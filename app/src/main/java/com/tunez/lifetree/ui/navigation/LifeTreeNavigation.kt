@@ -28,6 +28,8 @@ import com.tunez.lifetree.di.AppModule
 import com.tunez.lifetree.ui.screens.auth.LoginScreen
 import com.tunez.lifetree.ui.screens.auth.RegisterScreen
 import com.tunez.lifetree.ui.screens.dashboard.DashboardScreen
+import com.tunez.lifetree.ui.screens.notes.NotesScreen
+import com.tunez.lifetree.ui.screens.settings.SettingsScreen
 import com.tunez.lifetree.ui.screens.tasks.TasksScreen
 import com.tunez.lifetree.ui.screens.welcome.WelcomeScreen
 import com.tunez.lifetree.viewmodel.auth.SessionState
@@ -38,9 +40,13 @@ object LifeTreeRoutes {
     const val LOGIN = "login"
     const val REGISTER = "register"
     const val DASHBOARD = "dashboard"
+    const val SETTINGS = "settings"
     const val DASHBOARD_REFRESH = "dashboard_refresh"
     const val TASKS = "tasks"
     const val TASKS_WITH_WORKSPACE = "tasks?workspaceId={workspaceId}"
+    const val NOTES_WITH_WORKSPACE = "notes?workspaceId={workspaceId}"
+
+    fun notes(workspaceId: Int?): String = "notes?workspaceId=${workspaceId ?: 0}"
 
     fun tasks(workspaceId: Int?): String = "tasks?workspaceId=${workspaceId ?: 0}"
 }
@@ -59,9 +65,16 @@ fun LifeTreeNavigation() {
         .sessionState
         .collectAsStateWithLifecycle()
 
+    val endSession: () -> Unit = {
+        if (sessionState == SessionState.AUTHENTICATED) {
+            navController.popBackStack(LifeTreeRoutes.DASHBOARD, inclusive = true)
+        }
+        sessionViewModel.logout()
+    }
+
     when (sessionState) {
 
-        SessionState.CHECKING -> {
+        SessionState.CHECKING, SessionState.SIGNING_OUT -> {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -86,6 +99,12 @@ fun LifeTreeNavigation() {
                     val refreshToken by refreshFlow.collectAsStateWithLifecycle()
                     DashboardScreen(
                         refreshToken = refreshToken,
+                        onNavigateToSettings = {
+                            navController.navigate(LifeTreeRoutes.SETTINGS) { launchSingleTop = true }
+                        },
+                        onNavigateToNotes = { workspaceId ->
+                            navController.navigate(LifeTreeRoutes.notes(workspaceId)) { launchSingleTop = true }
+                        },
                         onNavigateToTasks = { workspaceId ->
                             navController.navigate(LifeTreeRoutes.tasks(workspaceId))
                         }
@@ -105,6 +124,12 @@ fun LifeTreeNavigation() {
                         initialWorkspaceId = backStackEntry.arguments
                             ?.getInt("workspaceId")
                             ?.takeIf { it > 0 },
+                        onNavigateSettings = {
+                            navController.navigate(LifeTreeRoutes.SETTINGS) { launchSingleTop = true }
+                        },
+                        onNavigateNotes = { workspaceId ->
+                            navController.navigate(LifeTreeRoutes.notes(workspaceId)) { launchSingleTop = true }
+                        },
                         onNavigateDashboard = {
                             navController.previousBackStackEntry?.savedStateHandle?.let { stateHandle ->
                                 val previousToken = stateHandle.get<Long>(LifeTreeRoutes.DASHBOARD_REFRESH) ?: 0L
@@ -112,6 +137,55 @@ fun LifeTreeNavigation() {
                             }
                             navController.popBackStack()
                         }
+                    )
+                }
+
+                composable(
+                    route = LifeTreeRoutes.NOTES_WITH_WORKSPACE,
+                    arguments = listOf(navArgument("workspaceId") {
+                        type = NavType.IntType
+                        defaultValue = 0
+                    })
+                ) { backStackEntry ->
+                    NotesScreen(
+                        initialWorkspaceId = backStackEntry.arguments?.getInt("workspaceId")?.takeIf { it > 0 },
+                        onBack = { navController.popBackStack() },
+                        onNavigateDashboard = { navController.popBackStack(LifeTreeRoutes.DASHBOARD, false) },
+                        onNavigateTasks = { workspaceId ->
+                            navController.navigate(LifeTreeRoutes.tasks(workspaceId)) {
+                                popUpTo(LifeTreeRoutes.DASHBOARD)
+                                launchSingleTop = true
+                            }
+                        },
+                        onNavigateSettings = {
+                            navController.navigate(LifeTreeRoutes.SETTINGS) { launchSingleTop = true }
+                        },
+                        onSignIn = endSession
+                    )
+                }
+
+                composable(LifeTreeRoutes.SETTINGS) {
+                    val profile by sessionViewModel.profile.collectAsStateWithLifecycle()
+                    SettingsScreen(
+                        onBack = { navController.popBackStack() },
+                        onDashboard = { navController.popBackStack(LifeTreeRoutes.DASHBOARD, false) },
+                        onTasks = {
+                            if (!navController.popBackStack(LifeTreeRoutes.TASKS_WITH_WORKSPACE, false)) {
+                                navController.navigate(LifeTreeRoutes.tasks(null)) {
+                                    popUpTo(LifeTreeRoutes.DASHBOARD)
+                                }
+                            }
+                        },
+                        onNotes = {
+                            if (!navController.popBackStack(LifeTreeRoutes.NOTES_WITH_WORKSPACE, false)) {
+                                navController.navigate(LifeTreeRoutes.notes(null)) {
+                                    popUpTo(LifeTreeRoutes.DASHBOARD)
+                                }
+                            }
+                        },
+                        cachedProfile = profile,
+                        onProfileChanged = sessionViewModel::updateProfile,
+                        onEndSession = endSession
                     )
                 }
 
@@ -139,7 +213,13 @@ fun LifeTreeNavigation() {
                         },
 
                         onBack = {
-                            navController.popBackStack()
+                            if (sessionViewModel.loginAfterSignOut && navController.previousBackStackEntry == null) {
+                                navController.navigate(LifeTreeRoutes.WELCOME) {
+                                    popUpTo(LifeTreeRoutes.LOGIN) { inclusive = true }
+                                }
+                            } else {
+                                navController.popBackStack()
+                            }
                         }
                     )
                 }
@@ -176,7 +256,7 @@ fun LifeTreeNavigation() {
         SessionState.UNAUTHENTICATED -> {
             NavHost(
                 navController = navController,
-                startDestination = LifeTreeRoutes.WELCOME
+                startDestination = if (sessionViewModel.loginAfterSignOut) LifeTreeRoutes.LOGIN else LifeTreeRoutes.WELCOME
             ) {
 
                 composable(LifeTreeRoutes.WELCOME) {
@@ -205,7 +285,13 @@ fun LifeTreeNavigation() {
                         },
 
                         onBack = {
-                            navController.popBackStack()
+                            if (sessionViewModel.loginAfterSignOut && navController.previousBackStackEntry == null) {
+                                navController.navigate(LifeTreeRoutes.WELCOME) {
+                                    popUpTo(LifeTreeRoutes.LOGIN) { inclusive = true }
+                                }
+                            } else {
+                                navController.popBackStack()
+                            }
                         }
                     )
                 }
@@ -232,7 +318,7 @@ fun LifeTreeNavigation() {
             }
         }
 
-        SessionState.UNAVAILABLE -> {
+        SessionState.UNAVAILABLE, SessionState.SIGN_OUT_FAILED -> {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -243,14 +329,18 @@ fun LifeTreeNavigation() {
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
-                        text = "Не удалось проверить сессию. Проверьте подключение и повторите попытку.",
+                        text = if (sessionState == SessionState.SIGN_OUT_FAILED) {
+                            "Не удалось очистить данные сессии. Повторите выход."
+                        } else {
+                            "Не удалось проверить сессию. Проверьте подключение и повторите попытку."
+                        },
                         style = MaterialTheme.typography.bodyLarge
                     )
-                    Button(onClick = sessionViewModel::retrySessionCheck) {
-                        Text("Повторить")
-                    }
-                    TextButton(onClick = sessionViewModel::logout) {
-                        Text("Перейти ко входу")
+                    if (sessionState == SessionState.SIGN_OUT_FAILED) {
+                        Button(onClick = sessionViewModel::logout) { Text("Повторить выход") }
+                    } else {
+                        Button(onClick = sessionViewModel::retrySessionCheck) { Text("Повторить") }
+                        TextButton(onClick = endSession) { Text("Перейти ко входу") }
                     }
                 }
             }

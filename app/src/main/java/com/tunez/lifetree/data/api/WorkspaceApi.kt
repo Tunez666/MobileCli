@@ -4,6 +4,8 @@ import com.tunez.lifetree.data.model.dashboard.DashboardResponse
 import com.tunez.lifetree.data.model.workspace.Workspace
 import com.tunez.lifetree.data.model.workspace.WorkspaceCreateRequest
 import com.tunez.lifetree.data.model.workspace.WorkspaceCreateResponse
+import com.tunez.lifetree.data.model.workspace.WorkspaceRenameRequest
+import com.tunez.lifetree.data.model.workspace.WorkspaceUpdateResponse
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -27,10 +29,10 @@ interface WorkspaceApi {
     ): Workspace
 
     @PATCH("workspaces/{id}")
-    suspend fun updateWorkspace(
+    suspend fun renameWorkspace(
         @Path("id") id: Int,
-        @Body request: WorkspaceCreateRequest
-    ): Workspace
+        @Body request: WorkspaceRenameRequest
+    ): WorkspaceUpdateResponse
 
     @DELETE("workspaces/{id}")
     suspend fun deleteWorkspace(

@@ -3,6 +3,7 @@ package com.tunez.lifetree.ui.screens.tasks
 import android.app.DatePickerDialog
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
@@ -61,12 +63,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tunez.lifetree.R
 import com.tunez.lifetree.data.model.task.CreateTaskRequest
 import com.tunez.lifetree.data.model.task.EditTaskRequest
 import com.tunez.lifetree.data.model.task.Task
 import com.tunez.lifetree.data.model.task.TaskStatus
-import com.tunez.lifetree.data.model.workspace.Workspace
 import com.tunez.lifetree.di.AppModule
+import com.tunez.lifetree.ui.components.NavigationIcon
+import com.tunez.lifetree.ui.components.NavigationSymbol
+import com.tunez.lifetree.ui.components.RefreshPage
+import com.tunez.lifetree.ui.components.WorkspaceSelector
 import com.tunez.lifetree.ui.screens.dashboard.SidebarNavigation
 import com.tunez.lifetree.ui.screens.dashboard.SidebarToggleButton
 import com.tunez.lifetree.ui.theme.DarkInfo
@@ -87,7 +93,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun TasksScreen(
     initialWorkspaceId: Int?,
-    onNavigateDashboard: () -> Unit
+    onNavigateDashboard: () -> Unit,
+    onNavigateNotes: (Int?) -> Unit,
+    onNavigateSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val factory = remember(context, initialWorkspaceId) {
@@ -137,7 +145,15 @@ fun TasksScreen(
                             onNavigateDashboard()
                         },
                         onTasksClick = closeDrawer,
+                        onNotesClick = {
+                            closeDrawer()
+                            onNavigateNotes(uiState.selectedWorkspaceId)
+                        },
                         onCreateWorkspaceClick = null,
+                        onSettingsClick = {
+                            closeDrawer()
+                            onNavigateSettings()
+                        },
                         onCloseClick = closeDrawer
                     )
                 }
@@ -160,15 +176,17 @@ fun TasksScreen(
                         selectedSection = "tasks",
                         onDashboardClick = onNavigateDashboard,
                         onTasksClick = {},
+                        onNotesClick = { onNavigateNotes(uiState.selectedWorkspaceId) },
                         onCreateWorkspaceClick = null,
+                        onSettingsClick = onNavigateSettings,
                         onCloseClick = { isSidebarVisible = false }
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.TopCenter
+                RefreshPage(
+                    refreshing = uiState.isRefreshing,
+                    onRefresh = viewModel::refreshFromGesture,
+                    enabled = !uiState.isLoadingWorkspaces && !uiState.isLoadingTasks && !uiState.isSaving,
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                 ) {
                     TasksContent(
                         uiState = uiState,
@@ -177,6 +195,7 @@ fun TasksScreen(
                         showSidebarToggle = !isWide || !isSidebarVisible,
                         onToggleSidebar = toggleSidebar,
                         onSelectWorkspace = viewModel::selectWorkspace,
+                        onSelectStatus = viewModel::selectStatusFilter,
                         onCreateTask = { showCreateDialog = true },
                         onEditTask = { taskToEdit = it },
                         onDeleteTask = { taskToDelete = it },
@@ -273,14 +292,20 @@ private fun TasksContent(
     showSidebarToggle: Boolean,
     onToggleSidebar: () -> Unit,
     onSelectWorkspace: (Int) -> Unit,
+    onSelectStatus: (String?) -> Unit,
     onCreateTask: () -> Unit,
     onEditTask: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
     onStatusChange: (Task, String) -> Unit,
     onRetry: () -> Unit
 ) {
+    val visibleTasks = uiState.visibleTasks
+    val hasScrollableList = visibleTasks.isNotEmpty() &&
+        (uiState.isRefreshing || (!uiState.isLoadingTasks && !uiState.isLoadingWorkspaces))
     Column(
-        modifier = modifier,
+        modifier = modifier.then(
+            if (hasScrollableList) Modifier else Modifier.verticalScroll(rememberScrollState())
+        ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Row(
@@ -291,22 +316,16 @@ private fun TasksContent(
             if (showSidebarToggle) {
                 SidebarToggleButton(onClick = onToggleSidebar)
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Ваши дела",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Задачи в выбранном пространстве",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "Задачи",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold
+            )
             if (uiState.selectedWorkspaceId != null) {
                 Button(
                     onClick = onCreateTask,
-                    enabled = !uiState.isSaving,
+                    enabled = !uiState.isSaving && !uiState.isRefreshing,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -321,7 +340,8 @@ private fun TasksContent(
         }
 
         when {
-            uiState.isLoadingWorkspaces -> LoadingCard("Загружаем пространства…")
+            uiState.isLoadingWorkspaces && !uiState.isRefreshing -> LoadingCard("Загружаем пространства…")
+            uiState.isRefreshing && uiState.workspaces.isEmpty() -> Unit
             uiState.error != null && uiState.workspaces.isEmpty() -> {
                 ErrorCard(message = uiState.error, onRetry = onRetry)
             }
@@ -330,27 +350,33 @@ private fun TasksContent(
                 WorkspaceSelector(
                     workspaces = uiState.workspaces,
                     selectedWorkspaceId = uiState.selectedWorkspaceId,
-                    onSelect = onSelectWorkspace
+                    onSelect = onSelectWorkspace,
+                    enabled = !uiState.isRefreshing
                 )
+                TaskStatusFilter(status = uiState.statusFilter, onSelect = onSelectStatus)
 
                 uiState.error?.let { message ->
                     ErrorCard(message = message, onRetry = onRetry)
                 }
 
                 when {
-                    uiState.isLoadingTasks -> LoadingCard("Загружаем задачи…")
+                    uiState.isLoadingTasks && !uiState.isRefreshing -> LoadingCard("Загружаем задачи…")
                     uiState.error != null && uiState.tasks.isEmpty() -> Unit
-                    uiState.tasks.isEmpty() -> EmptyTasksCard(onCreateTask)
+                    uiState.isRefreshing && visibleTasks.isEmpty() -> Unit
+                    visibleTasks.isEmpty() -> EmptyTasksCard(
+                        hasTasks = uiState.tasks.isNotEmpty(),
+                        onCreateTask = onCreateTask
+                    )
                     else -> LazyColumn(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(uiState.tasks, key = { it.id }) { task ->
+                        items(visibleTasks, key = { it.id }) { task ->
                             TaskCard(
                                 task = task,
                                 isWorking = uiState.isSaving && uiState.operationTaskId == task.id,
-                                isEnabled = !uiState.isSaving,
+                                isEnabled = !uiState.isSaving && !uiState.isRefreshing,
                                 onEdit = { onEditTask(task) },
                                 onDelete = { onDeleteTask(task) },
                                 onStatusChange = { status -> onStatusChange(task, status) }
@@ -364,59 +390,51 @@ private fun TasksContent(
 }
 
 @Composable
-private fun WorkspaceSelector(
-    workspaces: List<Workspace>,
-    selectedWorkspaceId: Int?,
-    onSelect: (Int) -> Unit
-) {
+private fun TaskStatusFilter(status: String?, onSelect: (String?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val selectedWorkspace = workspaces.firstOrNull { it.id == selectedWorkspaceId }
-
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val colors = MaterialTheme.colorScheme
+    Box {
+        Button(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.primaryContainer,
+                contentColor = colors.onPrimaryContainer
             ),
-            shape = RoundedCornerShape(20.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            border = BorderStroke(1.dp, colors.primary)
         ) {
-            TextButton(
-                onClick = { expanded = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = selectedWorkspace?.name ?: "Выбрать пространство",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text("▾")
-                }
-            }
+            Text(stringResource(taskFilterLabel(status)), fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            NavigationIcon(NavigationSymbol.ChevronDown)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            workspaces.forEach { workspace ->
+            listOf(null, TaskStatus.TODO, TaskStatus.IN_PROGRESS, TaskStatus.DONE).forEach { option ->
+                val selected = option == status
                 DropdownMenuItem(
-                    text = { Text(workspace.name) },
+                    text = {
+                        Text(
+                            stringResource(taskFilterLabel(option)),
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    },
+                    trailingIcon = if (selected) {
+                        { NavigationIcon(NavigationSymbol.Check, colors.primary) }
+                    } else null,
                     onClick = {
                         expanded = false
-                        onSelect(workspace.id)
+                        onSelect(option)
                     }
                 )
             }
         }
     }
+}
+
+private fun taskFilterLabel(status: String?): Int = when (status) {
+    TaskStatus.TODO -> R.string.tasks_filter_todo
+    TaskStatus.IN_PROGRESS -> R.string.tasks_filter_in_progress
+    TaskStatus.DONE -> R.string.tasks_filter_done
+    else -> R.string.tasks_filter_all
 }
 
 @Composable
@@ -639,7 +657,7 @@ private fun EmptyWorkspacesCard() {
 }
 
 @Composable
-private fun EmptyTasksCard(onCreateTask: () -> Unit) {
+private fun EmptyTasksCard(hasTasks: Boolean, onCreateTask: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -652,12 +670,18 @@ private fun EmptyTasksCard(onCreateTask: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("В этом пространстве пока нет задач", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Добавьте первую задачу, когда будете готовы.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (hasTasks) stringResource(R.string.tasks_filter_empty)
+                else "В этом пространстве пока нет задач",
+                style = MaterialTheme.typography.titleMedium
             )
+            if (!hasTasks) {
+                Text(
+                    "Добавьте первую задачу, когда будете готовы.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             TextButton(onClick = onCreateTask) { Text("Создать задачу") }
         }
     }

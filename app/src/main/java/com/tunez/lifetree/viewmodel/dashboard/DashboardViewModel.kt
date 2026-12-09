@@ -8,6 +8,7 @@ import com.tunez.lifetree.data.model.workspace.Workspace
 import com.tunez.lifetree.data.repository.TaskRepository
 import com.tunez.lifetree.data.repository.WorkspaceRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -40,6 +41,13 @@ sealed interface CreateWorkspaceUiState {
     data class Error(val message: String) : CreateWorkspaceUiState
 }
 
+sealed interface WorkspaceChangeState {
+    object Idle : WorkspaceChangeState
+    object Loading : WorkspaceChangeState
+    object Success : WorkspaceChangeState
+    data class Error(val message: String) : WorkspaceChangeState
+}
+
 class DashboardViewModel(
     private val workspaceRepository: WorkspaceRepository,
     private val taskRepository: TaskRepository
@@ -51,21 +59,42 @@ class DashboardViewModel(
     private val _createWorkspaceState = MutableStateFlow<CreateWorkspaceUiState>(CreateWorkspaceUiState.Idle)
     val createWorkspaceState: StateFlow<CreateWorkspaceUiState> = _createWorkspaceState.asStateFlow()
 
+    private val _workspaceChangeState = MutableStateFlow<WorkspaceChangeState>(WorkspaceChangeState.Idle)
+    val workspaceChangeState = _workspaceChangeState.asStateFlow()
+
     private val _selectedWorkspaceId = MutableStateFlow<Int?>(null)
     val selectedWorkspaceId: StateFlow<Int?> = _selectedWorkspaceId.asStateFlow()
+
+    private var dashboardLoad: Job? = null
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing = _isRefreshing.asStateFlow()
 
     init {
         loadDashboard()
     }
 
-    fun loadDashboard() {
-        viewModelScope.launch {
-            loadWorkspaces()
+    fun loadDashboard() = startDashboardLoad(fromGesture = false)
+
+    fun refreshDashboard() = startDashboardLoad(fromGesture = true)
+
+    private fun startDashboardLoad(fromGesture: Boolean) {
+        if (dashboardLoad?.isActive == true ||
+            _workspaceChangeState.value == WorkspaceChangeState.Loading ||
+            _createWorkspaceState.value == CreateWorkspaceUiState.Loading
+        ) return
+        dashboardLoad = viewModelScope.launch {
+            _isRefreshing.value = fromGesture
+            try {
+                loadWorkspaces()
+            } finally {
+                _isRefreshing.value = false
+            }
         }
     }
 
     private suspend fun loadWorkspaces() {
-        _uiState.value = DashboardUiState.Loading
+        val previous = _uiState.value as? DashboardUiState.Success
+        if (!_isRefreshing.value || previous == null) _uiState.value = DashboardUiState.Loading
         try {
             val workspaces = workspaceRepository.getWorkspaces()
             val selectedWorkspaceId = _selectedWorkspaceId.value
@@ -79,7 +108,10 @@ class DashboardViewModel(
                 }
                 _uiState.value = DashboardUiState.Success(
                     workspaces = workspaces,
-                    taskPreviews = workspaces.associate { it.id to WorkspaceTaskPreviewState.Loading }
+                    taskPreviews = workspaces.associate { workspace ->
+                        workspace.id to (previous?.taskPreviews?.get(workspace.id)
+                            ?.takeIf { _isRefreshing.value } ?: WorkspaceTaskPreviewState.Loading)
+                    }
                 )
                 loadWorkspacePreviews(workspaces)
             }
@@ -103,7 +135,7 @@ class DashboardViewModel(
                 .filter(Task::isOpen)
                 .take(MAX_PREVIEW_TASKS)
             _uiState.update { current ->
-                if (current is DashboardUiState.Success) {
+                if (current is DashboardUiState.Success && workspaceId in current.taskPreviews) {
                     current.copy(
                         taskPreviews = current.taskPreviews +
                             (workspaceId to WorkspaceTaskPreviewState.Loaded(openTasks))
@@ -115,7 +147,7 @@ class DashboardViewModel(
         } catch (exception: Exception) {
             if (exception is CancellationException) throw exception
             _uiState.update { current ->
-                if (current is DashboardUiState.Success) {
+                if (current is DashboardUiState.Success && workspaceId in current.taskPreviews) {
                     current.copy(
                         taskPreviews = current.taskPreviews +
                             (workspaceId to WorkspaceTaskPreviewState.Error)
@@ -148,8 +180,11 @@ class DashboardViewModel(
     }
 
     fun createWorkspace(name: String, description: String?) {
+        if (_isRefreshing.value || _createWorkspaceState.value == CreateWorkspaceUiState.Loading ||
+            _workspaceChangeState.value == WorkspaceChangeState.Loading
+        ) return
+        _createWorkspaceState.value = CreateWorkspaceUiState.Loading
         viewModelScope.launch {
-            _createWorkspaceState.value = CreateWorkspaceUiState.Loading
             try {
                 val response = workspaceRepository.createWorkspace(
                     name = name.trim(),
@@ -167,6 +202,71 @@ class DashboardViewModel(
 
     fun resetCreateWorkspaceState() {
         _createWorkspaceState.value = CreateWorkspaceUiState.Idle
+    }
+
+    fun renameWorkspace(id: Int, name: String) {
+        val trimmedName = name.trim()
+        if (trimmedName.length !in 3..100) return
+        changeWorkspace(id, "Не удалось изменить название пространства") {
+            val updated = workspaceRepository.renameWorkspace(id, trimmedName)
+            check(updated.id == id) { "Сервер вернул другое пространство" }
+            _uiState.update { current ->
+                if (current is DashboardUiState.Success) {
+                    current.copy(workspaces = current.workspaces.map { workspace ->
+                        if (workspace.id == id) {
+                            workspace.copy(name = updated.name, updatedAt = updated.updatedAt)
+                        } else {
+                            workspace
+                        }
+                    })
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun deleteWorkspace(id: Int) {
+        changeWorkspace(id, "Не удалось удалить пространство") {
+            workspaceRepository.deleteWorkspace(id)
+            val current = _uiState.value as DashboardUiState.Success
+            val remaining = current.workspaces.filterNot { it.id == id }
+            if (_selectedWorkspaceId.value == id) {
+                _selectedWorkspaceId.value = remaining.firstOrNull()?.id
+            }
+            _uiState.value = if (remaining.isEmpty()) {
+                DashboardUiState.Empty
+            } else {
+                current.copy(workspaces = remaining, taskPreviews = current.taskPreviews - id)
+            }
+        }
+    }
+
+    fun resetWorkspaceChangeState() {
+        if (_workspaceChangeState.value != WorkspaceChangeState.Loading) {
+            _workspaceChangeState.value = WorkspaceChangeState.Idle
+        }
+    }
+
+    private fun changeWorkspace(id: Int, errorMessage: String, action: suspend () -> Unit) {
+        val current = _uiState.value as? DashboardUiState.Success ?: return
+        if (_isRefreshing.value || _workspaceChangeState.value == WorkspaceChangeState.Loading ||
+            _createWorkspaceState.value == CreateWorkspaceUiState.Loading ||
+            current.workspaces.none { it.id == id }
+        ) return
+
+        _workspaceChangeState.value = WorkspaceChangeState.Loading
+        viewModelScope.launch {
+            try {
+                action()
+                _workspaceChangeState.value = WorkspaceChangeState.Success
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                val detail = (exception as? retrofit2.HttpException)?.code()
+                val message = if (detail == null) errorMessage else "$errorMessage (HTTP $detail)"
+                _workspaceChangeState.value = WorkspaceChangeState.Error(message)
+            }
+        }
     }
 
     private companion object {

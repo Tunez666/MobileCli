@@ -19,6 +19,16 @@ data class WorkspaceCreateRequest(
 )
 
 @Serializable
+data class WorkspaceRenameRequest(val name: String)
+
+@Serializable
+data class WorkspaceUpdateResponse(
+    val id: Int,
+    val name: String,
+    val updatedAt: String
+)
+
+@Serializable
 data class WorkspaceCreateResponse(
     val id: Int,
     val name: String,

@@ -1,3 +1,17 @@
 <resources>
     <string name="app_name">LifeTree</string>
+    <string name="workspace_actions">Действия с пространством</string>
+    <string name="workspace_rename">Изменить название</string>
+    <string name="workspace_name">Название пространства</string>
+    <string name="workspace_name_length">От 3 до 100 символов</string>
+    <string name="workspace_save">Сохранить</string>
+    <string name="workspace_cancel">Отмена</string>
+    <string name="workspace_delete">Удалить</string>
+    <string name="workspace_delete_title">Удалить пространство?</string>
+    <string name="workspace_delete_message">Рабочее пространство и все связанные с ним данные будут удалены. Это действие невозможно отменить</string>
+    <string name="tasks_filter_all">Все задачи</string>
+    <string name="tasks_filter_todo">К выполнению</string>
+    <string name="tasks_filter_in_progress">В процессе</string>
+    <string name="tasks_filter_done">Выполненные</string>
+    <string name="tasks_filter_empty">Нет задач с выбранным статусом</string>
 </resources>

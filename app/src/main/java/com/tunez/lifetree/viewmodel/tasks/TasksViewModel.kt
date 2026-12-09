@@ -26,8 +26,13 @@ data class TasksUiState(
     val isSaving: Boolean = false,
     val operationTaskId: Int? = null,
     val operationSucceeded: Boolean = false,
-    val error: String? = null
-)
+    val error: String? = null,
+    val statusFilter: String? = TaskStatus.IN_PROGRESS,
+    val isRefreshing: Boolean = false
+) {
+    val visibleTasks: List<Task>
+        get() = if (statusFilter == null) tasks else tasks.filter { it.status == statusFilter }
+}
 
 class TasksViewModel(
     private val workspaceRepository: WorkspaceRepository,
@@ -40,6 +45,10 @@ class TasksViewModel(
 
     init {
         loadWorkspaces()
+    }
+
+    fun selectStatusFilter(status: String?) {
+        _uiState.update { it.copy(statusFilter = status) }
     }
 
     fun loadWorkspaces() {
@@ -60,7 +69,8 @@ class TasksViewModel(
                         selectedWorkspaceId = selectedId,
                         isLoadingWorkspaces = false,
                         isLoadingTasks = selectedId != null,
-                        tasks = emptyList(),
+                        isRefreshing = it.isRefreshing && selectedId != null,
+                        tasks = if (it.isRefreshing && it.selectedWorkspaceId == selectedId) it.tasks else emptyList(),
                         error = null
                     )
                 }
@@ -71,6 +81,7 @@ class TasksViewModel(
                     it.copy(
                         isLoadingWorkspaces = false,
                         isLoadingTasks = false,
+                        isRefreshing = false,
                         error = exception.message ?: "Не удалось загрузить пространства"
                     )
                 }
@@ -79,7 +90,7 @@ class TasksViewModel(
     }
 
     fun selectWorkspace(workspaceId: Int) {
-        if (_uiState.value.workspaces.none { it.id == workspaceId }) return
+        if (_uiState.value.isRefreshing || _uiState.value.workspaces.none { it.id == workspaceId }) return
         _uiState.update {
             it.copy(
                 selectedWorkspaceId = workspaceId,
@@ -91,9 +102,16 @@ class TasksViewModel(
         viewModelScope.launch { loadTasks(workspaceId) }
     }
 
-    fun refresh() {
-        val workspaceId = _uiState.value.selectedWorkspaceId
-        if (workspaceId == null) loadWorkspaces()
+    fun refresh() = startRefresh(fromGesture = false)
+
+    fun refreshFromGesture() = startRefresh(fromGesture = true)
+
+    private fun startRefresh(fromGesture: Boolean) {
+        val current = _uiState.value
+        if (current.isLoadingTasks || current.isLoadingWorkspaces || current.isSaving || current.isRefreshing) return
+        _uiState.update { it.copy(isRefreshing = fromGesture) }
+        val workspaceId = current.selectedWorkspaceId
+        if (fromGesture || workspaceId == null) loadWorkspaces()
         else {
             _uiState.update { it.copy(isLoadingTasks = true, error = null) }
             viewModelScope.launch { loadTasks(workspaceId) }
@@ -105,7 +123,7 @@ class TasksViewModel(
             val tasks = taskRepository.getTasks(workspaceId)
             _uiState.update {
                 if (it.selectedWorkspaceId == workspaceId) {
-                    it.copy(tasks = tasks, isLoadingTasks = false, error = null)
+                    it.copy(tasks = tasks, isLoadingTasks = false, isRefreshing = false, error = null)
                 } else {
                     it
                 }
@@ -116,6 +134,7 @@ class TasksViewModel(
                 if (it.selectedWorkspaceId == workspaceId) {
                     it.copy(
                         isLoadingTasks = false,
+                        isRefreshing = false,
                         error = exception.message ?: "Не удалось загрузить задачи"
                     )
                 } else {
@@ -270,7 +289,7 @@ class TasksViewModel(
             val tasks = taskRepository.getTasks(workspaceId)
             _uiState.update {
                 if (it.selectedWorkspaceId == workspaceId) {
-                    it.copy(tasks = tasks, isLoadingTasks = false, error = null)
+                    it.copy(tasks = tasks, isLoadingTasks = false, isRefreshing = false, error = null)
                 } else {
                     it
                 }
