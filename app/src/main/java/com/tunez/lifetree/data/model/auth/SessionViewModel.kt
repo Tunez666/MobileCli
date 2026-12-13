@@ -36,6 +36,8 @@ class SessionViewModel(
     private val _profile = MutableStateFlow<User?>(null)
     val profile = _profile.asStateFlow()
 
+    private var purgeAfterSignOut = false
+
     var loginAfterSignOut = false
         private set
 
@@ -52,7 +54,7 @@ class SessionViewModel(
                     return@launch
                 }
 
-                authRepository.getMe()
+                if (!authRepository.hasKnownAccount()) authRepository.getMe()
                 _sessionState.value = SessionState.AUTHENTICATED
             } catch (exception: CancellationException) {
                 throw exception
@@ -90,6 +92,11 @@ class SessionViewModel(
         }
     }
 
+    fun deleteAccountSession() {
+        purgeAfterSignOut = true
+        logout()
+    }
+
     fun logout() {
         if (_sessionState.value == SessionState.SIGNING_OUT || _sessionState.value == SessionState.UNAUTHENTICATED) return
         loginAfterSignOut = true
@@ -97,7 +104,8 @@ class SessionViewModel(
         _sessionState.value = SessionState.SIGNING_OUT
         viewModelScope.launch {
             try {
-                authRepository.logout()
+                authRepository.logout(permanently = purgeAfterSignOut)
+                purgeAfterSignOut = false
                 _sessionState.value = SessionState.UNAUTHENTICATED
             } catch (cancelled: CancellationException) {
                 throw cancelled

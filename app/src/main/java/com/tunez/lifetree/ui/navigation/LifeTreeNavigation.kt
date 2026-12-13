@@ -27,6 +27,7 @@ import androidx.navigation.compose.rememberNavController
 import com.tunez.lifetree.di.AppModule
 import com.tunez.lifetree.ui.screens.auth.LoginScreen
 import com.tunez.lifetree.ui.screens.auth.RegisterScreen
+import com.tunez.lifetree.ui.screens.calendar.CalendarScreen
 import com.tunez.lifetree.ui.screens.dashboard.DashboardScreen
 import com.tunez.lifetree.ui.screens.notes.NotesScreen
 import com.tunez.lifetree.ui.screens.settings.SettingsScreen
@@ -41,6 +42,9 @@ object LifeTreeRoutes {
     const val REGISTER = "register"
     const val DASHBOARD = "dashboard"
     const val SETTINGS = "settings"
+    const val CALENDAR = "calendar?workspaceId={workspaceId}"
+
+    fun calendar(workspaceId: Int?) = "calendar?workspaceId=${workspaceId ?: 0}"
     const val DASHBOARD_REFRESH = "dashboard_refresh"
     const val TASKS = "tasks"
     const val TASKS_WITH_WORKSPACE = "tasks?workspaceId={workspaceId}&allStatuses={allStatuses}"
@@ -85,6 +89,9 @@ fun LifeTreeNavigation() {
         }
 
         SessionState.AUTHENTICATED -> {
+            val openCalendar: (Int?) -> Unit = { id ->
+                navController.navigate(LifeTreeRoutes.calendar(id)) { launchSingleTop = true }
+            }
             NavHost(
                 navController = navController,
                 startDestination = LifeTreeRoutes.DASHBOARD
@@ -100,6 +107,7 @@ fun LifeTreeNavigation() {
                     val refreshToken by refreshFlow.collectAsStateWithLifecycle()
                     DashboardScreen(
                         refreshToken = refreshToken,
+                        onNavigateToCalendar = openCalendar,
                         onNavigateToSettings = {
                             navController.navigate(LifeTreeRoutes.SETTINGS) { launchSingleTop = true }
                         },
@@ -130,6 +138,7 @@ fun LifeTreeNavigation() {
                             ?.getInt("workspaceId")
                             ?.takeIf { it > 0 },
                         initialAllStatuses = backStackEntry.arguments?.getBoolean("allStatuses") == true,
+                        onNavigateCalendar = openCalendar,
                         onNavigateSettings = {
                             navController.navigate(LifeTreeRoutes.SETTINGS) { launchSingleTop = true }
                         },
@@ -163,10 +172,38 @@ fun LifeTreeNavigation() {
                                 launchSingleTop = true
                             }
                         },
+                        onNavigateCalendar = openCalendar,
                         onNavigateSettings = {
                             navController.navigate(LifeTreeRoutes.SETTINGS) { launchSingleTop = true }
                         },
                         onSignIn = endSession
+                    )
+                }
+
+                composable(
+                    route = LifeTreeRoutes.CALENDAR,
+                    arguments = listOf(navArgument("workspaceId") {
+                        type = NavType.IntType
+                        defaultValue = 0
+                    })
+                ) { entry ->
+                    CalendarScreen(
+                        initialWorkspaceId = entry.arguments?.getInt("workspaceId")?.takeIf { it > 0 },
+                        onBack = { navController.popBackStack() },
+                        onDashboard = { navController.popBackStack(LifeTreeRoutes.DASHBOARD, false) },
+                        onTasks = { id ->
+                            navController.navigate(LifeTreeRoutes.tasks(id, allStatuses = true)) {
+                                popUpTo(LifeTreeRoutes.DASHBOARD)
+                                launchSingleTop = true
+                            }
+                        },
+                        onNotes = { id ->
+                            navController.navigate(LifeTreeRoutes.notes(id)) {
+                                popUpTo(LifeTreeRoutes.DASHBOARD)
+                                launchSingleTop = true
+                            }
+                        },
+                        onSettings = { navController.navigate(LifeTreeRoutes.SETTINGS) { launchSingleTop = true } }
                     )
                 }
 
@@ -189,9 +226,16 @@ fun LifeTreeNavigation() {
                                 }
                             }
                         },
+                        onCalendar = {
+                            if (!navController.popBackStack(LifeTreeRoutes.CALENDAR, false)) openCalendar(null)
+                        },
                         cachedProfile = profile,
                         onProfileChanged = sessionViewModel::updateProfile,
-                        onEndSession = endSession
+                        onEndSession = endSession,
+                        onAccountDeleted = {
+                            navController.popBackStack(LifeTreeRoutes.DASHBOARD, inclusive = true)
+                            sessionViewModel.deleteAccountSession()
+                        }
                     )
                 }
 

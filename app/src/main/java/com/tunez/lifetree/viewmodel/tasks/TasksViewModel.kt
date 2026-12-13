@@ -2,6 +2,7 @@ package com.tunez.lifetree.viewmodel.tasks
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tunez.lifetree.data.local.GoogleCalendarExporter
 import com.tunez.lifetree.data.model.task.CreateTaskRequest
 import com.tunez.lifetree.data.model.task.CreateTaskResponse
 import com.tunez.lifetree.data.model.task.EditTaskRequest
@@ -15,8 +16,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+enum class TaskSort { Newest, DueDate, Name }
 
 data class TasksUiState(
     val workspaces: List<Workspace> = emptyList(),
@@ -30,17 +35,29 @@ data class TasksUiState(
     val error: String? = null,
     val statusFilter: String? = TaskStatus.IN_PROGRESS,
     val isRefreshing: Boolean = false,
-    val createdTask: CreateTaskResponse? = null
+    val createdTask: CreateTaskResponse? = null,
+    val calendarExported: Boolean? = null,
+    val sort: TaskSort = TaskSort.Newest
 ) {
     val visibleTasks: List<Task>
-        get() = if (statusFilter == null) tasks else tasks.filter { it.status == statusFilter }
+        get() {
+            val matching = if (statusFilter == null) tasks else tasks.filter { it.status == statusFilter }
+            return when (sort) {
+                TaskSort.Newest -> matching.sortedByDescending { it.createdAt }
+                TaskSort.DueDate -> matching.sortedWith(
+                    compareBy<Task> { it.due_date == null }.thenBy { it.due_date }.thenByDescending { it.createdAt }
+                )
+                TaskSort.Name -> matching.sortedBy { it.name.lowercase() }
+            }
+        }
 }
 
 class TasksViewModel(
     private val workspaceRepository: WorkspaceRepository,
     private val taskRepository: TaskRepository,
     private val initialWorkspaceId: Int?,
-    initialAllStatuses: Boolean
+    initialAllStatuses: Boolean,
+    private val calendarExporter: GoogleCalendarExporter
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TasksUiState(statusFilter = if (initialAllStatuses) null else TaskStatus.IN_PROGRESS))
@@ -48,23 +65,41 @@ class TasksViewModel(
 
     init {
         loadWorkspaces()
+        viewModelScope.launch {
+            workspaceRepository.changes.collect {
+                _uiState.first { !it.isLoadingWorkspaces && !it.isLoadingTasks && !it.isSaving }
+                loadWorkspaces(preserveVisible = true).join()
+            }
+        }
     }
 
     fun selectStatusFilter(status: String?) {
         _uiState.update { it.copy(statusFilter = status) }
     }
 
-    fun loadWorkspaces() {
+    fun selectSort(sort: TaskSort) { _uiState.update { it.copy(sort = sort) } }
+
+    fun loadWorkspaces(preserveVisible: Boolean = false, fromGesture: Boolean = false) =
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingWorkspaces = true, error = null) }
+            val previous = _uiState.value
+            if (!preserveVisible) _uiState.update { it.copy(isLoadingWorkspaces = true, error = null) }
             try {
+                if (fromGesture) workspaceRepository.refreshFromServer()
                 val workspaces = workspaceRepository.getWorkspaces()
                 val selectedId = when {
                     workspaces.isEmpty() -> null
                     workspaces.any { it.id == _uiState.value.selectedWorkspaceId } ->
                         _uiState.value.selectedWorkspaceId
                     workspaces.any { it.id == initialWorkspaceId } -> initialWorkspaceId
-                    else -> workspaces.first().id
+                    else -> workspaceRepository.selectedWorkspaceId()?.takeIf { id -> workspaces.any { it.id == id } }
+                        ?: workspaces.first().id
+                }
+                if (preserveVisible) {
+                    val tasks = if (selectedId != null) taskRepository.getTasks(selectedId) else emptyList()
+                    if (_uiState.value === previous) {
+                        _uiState.value = previous.copy(workspaces = workspaces, selectedWorkspaceId = selectedId, tasks = tasks)
+                    }
+                    return@launch
                 }
                 _uiState.update {
                     it.copy(
@@ -80,6 +115,7 @@ class TasksViewModel(
                 if (selectedId != null) loadTasks(selectedId)
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
+                if (preserveVisible) return@launch
                 _uiState.update {
                     it.copy(
                         isLoadingWorkspaces = false,
@@ -90,7 +126,6 @@ class TasksViewModel(
                 }
             }
         }
-    }
 
     fun selectWorkspace(workspaceId: Int) {
         if (_uiState.value.isRefreshing || _uiState.value.workspaces.none { it.id == workspaceId }) return
@@ -102,22 +137,30 @@ class TasksViewModel(
                 error = null
             )
         }
-        viewModelScope.launch { loadTasks(workspaceId) }
+        viewModelScope.launch {
+            workspaceRepository.rememberWorkspace(workspaceId)
+            loadTasks(workspaceId)
+        }
     }
 
     fun refresh() = startRefresh(fromGesture = false)
 
-    fun refreshFromGesture() = startRefresh(fromGesture = true)
+    fun refreshFromGesture() {
+        startRefresh(fromGesture = true)
+    }
 
     private fun startRefresh(fromGesture: Boolean) {
         val current = _uiState.value
         if (current.isLoadingTasks || current.isLoadingWorkspaces || current.isSaving || current.isRefreshing) return
         _uiState.update { it.copy(isRefreshing = fromGesture) }
         val workspaceId = current.selectedWorkspaceId
-        if (fromGesture || workspaceId == null) loadWorkspaces()
+        if (fromGesture || workspaceId == null) loadWorkspaces(fromGesture = fromGesture)
         else {
             _uiState.update { it.copy(isLoadingTasks = true, error = null) }
-            viewModelScope.launch { loadTasks(workspaceId) }
+            viewModelScope.launch {
+            workspaceRepository.rememberWorkspace(workspaceId)
+            loadTasks(workspaceId)
+        }
         }
     }
 
@@ -147,7 +190,7 @@ class TasksViewModel(
         }
     }
 
-    fun createTask(request: CreateTaskRequest) {
+    fun createTask(request: CreateTaskRequest, googleCalendarId: Long? = null) {
         val workspaceId = _uiState.value.selectedWorkspaceId ?: return
         if (request.name.trim().length < 3) {
             _uiState.update { it.copy(error = "Название должно содержать не менее 3 символов") }
@@ -166,12 +209,14 @@ class TasksViewModel(
             }
             try {
                 val created = taskRepository.createTask(workspaceId, request)
+                val event = googleCalendarId?.let { calendarExporter.export(created, it) }
                 _uiState.update {
                     it.copy(
                         isSaving = false,
                         isLoadingTasks = it.selectedWorkspaceId == workspaceId,
                         operationSucceeded = true,
-                        createdTask = created
+                        createdTask = created,
+                        calendarExported = googleCalendarId?.let { event != null }
                     )
                 }
                 refreshTasksAfterMutation(workspaceId)
@@ -187,15 +232,15 @@ class TasksViewModel(
         }
     }
 
-    fun editTask(taskId: Int, request: EditTaskRequest) {
+    fun editTask(taskId: Int, request: EditTaskRequest, version: Int?) {
         mutateTask(taskId) {
-            taskRepository.editTask(taskId, request)
+            taskRepository.editTask(taskId, request, version)
         }
     }
 
-    fun deleteTask(taskId: Int) {
+    fun deleteTask(taskId: Int, version: Int?) {
         mutateTask(taskId) {
-            taskRepository.deleteTask(taskId)
+            taskRepository.deleteTask(taskId, version)
         }
     }
 
@@ -217,7 +262,8 @@ class TasksViewModel(
             try {
                 val response = taskRepository.updateTaskStatus(
                     taskId,
-                    UpdateTaskStatusRequest(status)
+                    UpdateTaskStatusRequest(status),
+                    task.version
                 )
                 if (response.id != taskId) {
                     throw IllegalStateException("Сервер вернул другую задачу")
@@ -314,12 +360,14 @@ class TasksViewModel(
     }
 
     fun consumeCreatedTask() {
-        _uiState.update { it.copy(createdTask = null) }
+        _uiState.update { it.copy(createdTask = null, calendarExported = null) }
     }
 
-    fun showCreatedTask(task: CreateTaskResponse) {
+    suspend fun showCreatedTask(task: CreateTaskResponse): Task? {
+        val saved = taskRepository.getTasks(task.workspaceId).find { it.id == task.id } ?: return null
         if (_uiState.value.selectedWorkspaceId != task.workspaceId) selectWorkspace(task.workspaceId)
-        selectStatusFilter(task.status)
+        selectStatusFilter(saved.status)
+        return saved
     }
 
     fun clearOperationSucceeded() {

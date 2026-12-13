@@ -37,6 +37,7 @@ import com.tunez.lifetree.ui.components.FormDialogShape
 internal fun ProfileEditDialog(
     current: String,
     editEmail: Boolean,
+    online: Boolean,
     busy: Boolean,
     error: SettingsError?,
     onSignIn: () -> Unit,
@@ -49,6 +50,7 @@ internal fun ProfileEditDialog(
     SettingsDialogFrame(
         title = if (editEmail) "Изменить электронную почту" else "Изменить имя пользователя",
         confirmText = "Сохранить",
+        online = online,
         canConfirm = valid && value.trim() != current,
         busy = busy,
         error = error,
@@ -74,6 +76,7 @@ internal fun ProfileEditDialog(
 
 @Composable
 internal fun PasswordEditDialog(
+    online: Boolean,
     busy: Boolean,
     error: SettingsError?,
     onSignIn: () -> Unit,
@@ -94,6 +97,7 @@ internal fun PasswordEditDialog(
     SettingsDialogFrame(
         title = "Изменить пароль",
         confirmText = "Сохранить",
+        online = online,
         canConfirm = current.isNotEmpty() && replacement.isNotEmpty() && replacementError == null &&
             confirmation.isNotEmpty() && !mismatch,
         busy = busy,
@@ -145,10 +149,19 @@ private fun PasswordField(
 }
 
 @Composable
-internal fun LogoutDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+internal fun LogoutDialog(pending: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         shape = FormDialogShape,
         title = { Text("Выйти из аккаунта?") },
+        text = {
+            Text(
+                if (pending > 0) {
+                    "Несинхронизированных операций: $pending. Они останутся на устройстве до повторного входа в этот аккаунт."
+                } else {
+                    "Если есть несинхронизированные изменения, они останутся на устройстве до повторного входа в этот аккаунт."
+                }
+            )
+        },
         onDismissRequest = onDismiss,
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Выйти") } }
@@ -214,9 +227,10 @@ private fun SettingsDialogFrame(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     destructive: Boolean = false,
+    online: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val confirmEnabled = canConfirm && !busy && error?.expiredSession != true
+    val confirmEnabled = online && canConfirm && !busy && error?.expiredSession != true
     AlertDialog(
         shape = FormDialogShape,
         title = { Text(title) },
@@ -226,7 +240,8 @@ private fun SettingsDialogFrame(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 content()
-                error?.let { SettingsErrorText(it, onSignIn) }
+                if (!online) Text("Подключитесь к интернету для сохранения изменений")
+                else error?.let { SettingsErrorText(it, onSignIn) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         },

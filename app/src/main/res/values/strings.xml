@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">LifeTree</string>
     <string name="workspace_actions">Действия с пространством</string>
-    <string name="workspace_rename">Изменить название</string>
+    <string name="workspace_rename">Изменить пространство</string>
     <string name="workspace_name">Название пространства</string>
     <string name="workspace_name_length">От 3 до 100 символов</string>
     <string name="workspace_save">Сохранить</string>

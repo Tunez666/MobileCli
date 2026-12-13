@@ -16,8 +16,10 @@ kotlinxSerialization = "1.9.0"
 serializationConverter = "3.0.0"
 datastore = "1.1.7"
 lifecycle = "2.9.2"
+workManager = "2.11.2"
 
 [libraries]
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workManager" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

@@ -1,6 +1,13 @@
 package com.tunez.lifetree.ui.screens.tasks
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.ContentUris
+import android.provider.CalendarContract
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -33,11 +40,13 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -60,6 +69,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -69,6 +80,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tunez.lifetree.R
+import com.tunez.lifetree.data.local.GoogleCalendar
+import com.tunez.lifetree.data.local.GoogleCalendarExporter
 import com.tunez.lifetree.data.model.task.CreateTaskRequest
 import com.tunez.lifetree.data.model.task.EditTaskRequest
 import com.tunez.lifetree.data.model.task.Task
@@ -79,6 +92,7 @@ import com.tunez.lifetree.ui.components.MoreActionsButton
 import com.tunez.lifetree.ui.components.NavigationIcon
 import com.tunez.lifetree.ui.components.NavigationSymbol
 import com.tunez.lifetree.ui.components.RefreshPage
+import com.tunez.lifetree.ui.components.lifeTreeSwitchColors
 import com.tunez.lifetree.ui.components.WorkspaceSelector
 import com.tunez.lifetree.ui.screens.dashboard.SidebarNavigation
 import com.tunez.lifetree.ui.screens.dashboard.SidebarToggleButton
@@ -88,6 +102,7 @@ import com.tunez.lifetree.ui.theme.DarkWarning
 import com.tunez.lifetree.ui.theme.Info
 import com.tunez.lifetree.ui.theme.Success
 import com.tunez.lifetree.ui.theme.Warning
+import com.tunez.lifetree.viewmodel.tasks.TaskSort
 import com.tunez.lifetree.viewmodel.tasks.TasksUiState
 import com.tunez.lifetree.viewmodel.tasks.TasksViewModel
 import java.text.SimpleDateFormat
@@ -106,7 +121,8 @@ fun TasksScreen(
     initialAllStatuses: Boolean,
     onNavigateDashboard: () -> Unit,
     onNavigateNotes: (Int?) -> Unit,
-    onNavigateSettings: () -> Unit
+    onNavigateSettings: () -> Unit,
+    onNavigateCalendar: (Int?) -> Unit
 ) {
     val context = LocalContext.current
     val factory = remember(context, initialWorkspaceId, initialAllStatuses) {
@@ -133,25 +149,57 @@ fun TasksScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var taskToReveal by rememberSaveable { mutableStateOf<Int?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    var taskToEdit by remember { mutableStateOf<Task?>(null) }
 
     LaunchedEffect(uiState.createdTask) {
         val task = uiState.createdTask ?: return@LaunchedEffect
+        val exported = uiState.calendarExported == true
+        val calendarDay = if (exported) calendarDayMillis(task.start_date, task.due_date) else null
+        val message = when (uiState.calendarExported) {
+            true -> "Событие сохранено на устройстве. Google Календарь может показать его после синхронизации."
+            false -> "Задача создана. Не удалось добавить событие в Google Календарь"
+            null -> "Задача создана"
+        }
         coroutineScope.launch {
             snackbar.currentSnackbarData?.dismiss()
             val result = snackbar.showSnackbar(
-                message = "Задача создана",
-                actionLabel = "Показать",
+                message = message,
+                actionLabel = if (calendarDay == null) "Показать задачу" else "Открыть день",
                 duration = SnackbarDuration.Long
             )
             if (result == SnackbarResult.ActionPerformed) {
-                viewModel.uiState.first { !it.isRefreshing }
-                viewModel.showCreatedTask(task)
-                taskToReveal = task.id
+                if (calendarDay != null) {
+                    val dayUri = ContentUris.withAppendedId(
+                        CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build(),
+                        calendarDay
+                    )
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, dayUri))
+                    } catch (_: ActivityNotFoundException) {
+                        snackbar.showSnackbar("На устройстве нет приложения для открытия календаря")
+                    } catch (_: SecurityException) {
+                        snackbar.showSnackbar("Не удалось открыть календарь")
+                    }
+                } else {
+                    viewModel.uiState.first { !it.isRefreshing && !it.isSaving }
+                    val saved = try {
+                        viewModel.showCreatedTask(task)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (saved != null) {
+                        taskToReveal = saved.id
+                        taskToEdit = saved
+                    } else {
+                        snackbar.showSnackbar("Задача больше недоступна")
+                    }
+                }
             }
         }
         viewModel.consumeCreatedTask()
     }
-    var taskToEdit by remember { mutableStateOf<Task?>(null) }
     var taskToDelete by remember { mutableStateOf<Task?>(null) }
 
     LaunchedEffect(uiState.operationSucceeded) {
@@ -181,6 +229,10 @@ fun TasksScreen(
                             onNavigateNotes(uiState.selectedWorkspaceId)
                         },
                         onCreateWorkspaceClick = null,
+                        onCalendarClick = {
+                            closeDrawer()
+                            onNavigateCalendar(uiState.selectedWorkspaceId)
+                        },
                         onSettingsClick = {
                             closeDrawer()
                             onNavigateSettings()
@@ -193,7 +245,28 @@ fun TasksScreen(
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbar) }
+            snackbarHost = {
+                SnackbarHost(snackbar) { data ->
+                    val colors = MaterialTheme.colorScheme
+                    Snackbar(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer,
+                        actionOnNewLine = true,
+                        action = data.visuals.actionLabel?.let { label ->
+                            {
+                                TextButton(
+                                    onClick = data::performAction,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = colors.onPrimaryContainer)
+                                ) { Text(label, fontWeight = FontWeight.SemiBold) }
+                            }
+                        }
+                    ) {
+                        Text(data.visuals.message)
+                    }
+                }
+            }
         ) { innerPadding ->
             Row(
                 modifier = Modifier
@@ -212,6 +285,7 @@ fun TasksScreen(
                         onTasksClick = {},
                         onNotesClick = { onNavigateNotes(uiState.selectedWorkspaceId) },
                         onCreateWorkspaceClick = null,
+                        onCalendarClick = { onNavigateCalendar(uiState.selectedWorkspaceId) },
                         onSettingsClick = onNavigateSettings,
                         onCloseClick = { isSidebarVisible = false }
                     )
@@ -232,6 +306,7 @@ fun TasksScreen(
                         onToggleSidebar = toggleSidebar,
                         onSelectWorkspace = viewModel::selectWorkspace,
                         onSelectStatus = viewModel::selectStatusFilter,
+                        onSelectSort = viewModel::selectSort,
                         onCreateTask = { showCreateDialog = true },
                         onEditTask = { taskToEdit = it },
                         onDeleteTask = { taskToDelete = it },
@@ -259,7 +334,8 @@ fun TasksScreen(
                         start_date = form.startDate,
                         due_date = form.dueDate,
                         all_day = form.allDay
-                    )
+                    ),
+                    googleCalendarId = form.googleCalendarId
                 )
             }
         )
@@ -280,7 +356,8 @@ fun TasksScreen(
                         start_date = form.startDate,
                         due_date = form.dueDate,
                         all_day = form.allDay
-                    )
+                    ),
+                    task.version
                 )
             }
         )
@@ -299,7 +376,7 @@ fun TasksScreen(
             },
             confirmButton = {
                 TextButton(
-                    onClick = { viewModel.deleteTask(task.id) },
+                    onClick = { viewModel.deleteTask(task.id, task.version) },
                     enabled = !uiState.isSaving
                 ) {
                     if (uiState.isSaving && uiState.operationTaskId == task.id) {
@@ -332,6 +409,7 @@ private fun TasksContent(
     onToggleSidebar: () -> Unit,
     onSelectWorkspace: (Int) -> Unit,
     onSelectStatus: (String?) -> Unit,
+    onSelectSort: (TaskSort) -> Unit,
     onCreateTask: () -> Unit,
     onEditTask: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
@@ -402,7 +480,10 @@ private fun TasksContent(
                     onSelect = onSelectWorkspace,
                     enabled = !uiState.isRefreshing
                 )
-                TaskStatusFilter(status = uiState.statusFilter, onSelect = onSelectStatus)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TaskStatusFilter(status = uiState.statusFilter, onSelect = onSelectStatus)
+                    TaskSortMenu(uiState.sort, onSelectSort)
+                }
 
                 uiState.error?.let { message ->
                     ErrorCard(message = message, onRetry = onRetry)
@@ -470,6 +551,35 @@ private fun TaskStatusFilter(status: String?, onSelect: (String?) -> Unit) {
                     },
                     trailingIcon = if (selected) {
                         { NavigationIcon(NavigationSymbol.Check, colors.primary) }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskSortMenu(sort: TaskSort, onSelect: (TaskSort) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.semantics { contentDescription = "Сортировка задач" }
+        ) { NavigationIcon(NavigationSymbol.Sort) }
+        LifeTreeMenu(expanded, onDismissRequest = { expanded = false }) {
+            TaskSort.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(when (option) {
+                        TaskSort.Newest -> "Сначала новые"
+                        TaskSort.DueDate -> "По сроку"
+                        TaskSort.Name -> "По названию"
+                    }) },
+                    trailingIcon = if (option == sort) {
+                        { NavigationIcon(NavigationSymbol.Check) }
                     } else null,
                     onClick = {
                         expanded = false
@@ -753,6 +863,8 @@ private fun TaskEditorDialog(
     var startDate by remember(task?.id) { mutableStateOf(task?.start_date) }
     var dueDate by remember(task?.id) { mutableStateOf(task?.due_date) }
     var allDay by remember(task?.id) { mutableStateOf(task?.all_day ?: false) }
+    var exportToGoogle by rememberSaveable(task?.id) { mutableStateOf(false) }
+    var googleCalendarId by rememberSaveable(task?.id) { mutableStateOf<Long?>(null) }
     val validName = name.trim().length in 3..100
     val validDescription = description.length <= 500
 
@@ -807,7 +919,24 @@ private fun TaskEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("На весь день")
-                    Switch(checked = allDay, onCheckedChange = { allDay = it })
+                    Switch(
+                        checked = allDay,
+                        onCheckedChange = { allDay = it },
+                        enabled = !isSaving,
+                        colors = lifeTreeSwitchColors()
+                    )
+                }
+                if (task == null) {
+                    GoogleCalendarOption(
+                        checked = exportToGoogle,
+                        selectedCalendar = googleCalendarId,
+                        enabled = !isSaving,
+                        onToggle = { exportToGoogle = it },
+                        onSelect = { googleCalendarId = it }
+                    )
+                    if (exportToGoogle && startDate == null && dueDate == null) {
+                        Text("Укажите начало или срок для события", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 if (error != null) {
                     Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -822,11 +951,13 @@ private fun TaskEditorDialog(
                         description = description.trim().takeIf(String::isNotEmpty),
                         startDate = startDate,
                         dueDate = dueDate,
-                        allDay = allDay
+                        allDay = allDay,
+                        googleCalendarId = googleCalendarId.takeIf { exportToGoogle }
                     )
                     onSave(form)
                 },
-                enabled = validName && validDescription && !isSaving
+                enabled = validName && validDescription && !isSaving &&
+                    (!exportToGoogle || (googleCalendarId != null && (startDate != null || dueDate != null)))
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -842,12 +973,82 @@ private fun TaskEditorDialog(
     )
 }
 
+@Composable
+private fun GoogleCalendarOption(
+    checked: Boolean,
+    selectedCalendar: Long?,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onSelect: (Long?) -> Unit
+) {
+    val context = LocalContext.current
+    val exporter = remember(context) { GoogleCalendarExporter(context) }
+    var permitted by remember { mutableStateOf(exporter.hasPermissions()) }
+    var calendars by remember { mutableStateOf<List<GoogleCalendar>?>(null) }
+    var expanded by remember { mutableStateOf(false) }
+    val permissionRequest = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        permitted = exporter.hasPermissions()
+    }
+    fun requestPermissions() {
+        permissionRequest.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+    }
+    LaunchedEffect(checked, permitted) {
+        if (checked && permitted) {
+            val available = try {
+                exporter.calendars()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            calendars = available
+            if (available.none { it.id == selectedCalendar }) onSelect(available.singleOrNull()?.id)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Добавить в Google Календарь", Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            colors = lifeTreeSwitchColors(),
+            onCheckedChange = { value ->
+                onToggle(value)
+                if (value && !permitted) requestPermissions()
+            }
+        )
+    }
+    if (!checked) return
+    when {
+        !permitted -> TextButton(onClick = ::requestPermissions, enabled = enabled) { Text("Разрешить доступ к календарю") }
+        calendars == null -> Text("Загружаем календари…")
+        calendars.orEmpty().isEmpty() -> Text("Включите показ и синхронизацию календаря Google с правом записи")
+        else -> Box {
+            val selected = calendars.orEmpty().find { it.id == selectedCalendar }
+            TextButton(onClick = { expanded = true }, enabled = enabled) {
+                Text(selected?.let { "${it.name} · ${it.account}" } ?: "Выбрать календарь Google")
+            }
+            LifeTreeMenu(expanded, onDismissRequest = { expanded = false }) {
+                calendars.orEmpty().forEach { calendar ->
+                    DropdownMenuItem(
+                        text = { Text("${calendar.name} · ${calendar.account}") },
+                        onClick = {
+                            onSelect(calendar.id)
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
 private data class TaskFormData(
     val name: String,
     val description: String?,
     val startDate: String?,
     val dueDate: String?,
-    val allDay: Boolean
+    val allDay: Boolean,
+    val googleCalendarId: Long?
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -897,6 +1098,16 @@ private fun DateChooser(
         ) {
             DatePicker(state = picker, title = null, headline = null)
         }
+    }
+}
+
+private fun calendarDayMillis(start: String?, due: String?): Long? {
+    val day = listOfNotNull(start?.take(10), due?.take(10)).minOrNull() ?: return null
+    val parser = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).apply { isLenient = false }
+    return try {
+        parser.parse("$day 12:00")?.time
+    } catch (_: java.text.ParseException) {
+        null
     }
 }
 

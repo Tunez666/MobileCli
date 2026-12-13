@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,7 +75,7 @@ import kotlinx.coroutines.launch
 import com.tunez.lifetree.ui.components.LifeTreeMenu
 import com.tunez.lifetree.ui.components.FormDialogShape
 
-private enum class NotesDestination { Back, Dashboard, Tasks, Notes, Settings, SignIn }
+private enum class NotesDestination { Back, Dashboard, Tasks, Notes, Calendar, Settings, SignIn }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,6 +85,7 @@ fun NotesScreen(
     onNavigateDashboard: () -> Unit,
     onNavigateTasks: (Int?) -> Unit,
     onNavigateSettings: () -> Unit,
+    onNavigateCalendar: (Int?) -> Unit,
     onSignIn: () -> Unit
 ) {
     val context = LocalContext.current
@@ -113,6 +115,10 @@ fun NotesScreen(
             NotesDestination.Dashboard -> onNavigateDashboard()
             NotesDestination.Tasks -> onNavigateTasks(state.workspaceId)
             NotesDestination.Notes -> if (editor != null) model.closeEditor() else Unit
+            NotesDestination.Calendar -> {
+                if (editor != null) model.closeEditor()
+                onNavigateCalendar(state.workspaceId)
+            }
             NotesDestination.Settings -> {
                 if (editor != null) model.closeEditor()
                 onNavigateSettings()
@@ -158,6 +164,10 @@ fun NotesScreen(
                 onNotesClick = {
                     closeDrawer()
                     requestNavigation(NotesDestination.Notes)
+                },
+                onCalendarClick = {
+                    closeDrawer()
+                    requestNavigation(NotesDestination.Calendar)
                 },
                 onSettingsClick = {
                     closeDrawer()
@@ -323,7 +333,18 @@ private fun NotesList(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onManageTags, enabled = state.loaded && !state.busy) { Text("Управление тегами") }
+                Button(
+                    onClick = onManageTags,
+                    modifier = Modifier.weight(1f, fill = false),
+                    enabled = state.loaded && !state.busy,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                ) {
+                    Text("Управление тегами")
+                }
                 Button(
                     onClick = { model.openEditor() },
                     enabled = state.loaded && !state.busy,

@@ -11,14 +11,15 @@ data class Note(
     val isPinned: Boolean,
     val createdAt: String,
     val updatedAt: String,
-    val tags: List<NoteTag>
+    val tags: List<NoteTag>,
+    val version: Int? = null
 )
 
 @Serializable
-data class NoteTag(val tag: Tag)
+data class NoteTag(val tag: Tag, val linkUuid: String? = null)
 
 @Serializable
-data class Tag(val id: Int, val workspaceId: Int, val name: String, val color: String?)
+data class Tag(val id: Int, val workspaceId: Int, val name: String, val color: String?, val version: Int? = null)
 
 @Serializable
 data class CreateNoteRequest(

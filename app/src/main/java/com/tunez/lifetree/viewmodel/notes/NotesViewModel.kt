@@ -11,11 +11,14 @@ import com.tunez.lifetree.data.model.note.UpdateTagRequest
 import com.tunez.lifetree.data.model.workspace.Workspace
 import com.tunez.lifetree.data.repository.NotesRepository
 import com.tunez.lifetree.data.repository.WorkspaceRepository
+import com.tunez.lifetree.data.sync.OfflineValidation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -37,7 +40,9 @@ data class NoteDraft(
 data class NoteEditorState(
     val id: Int?,
     val original: NoteDraft? = null,
-    val draft: NoteDraft? = original
+    val draft: NoteDraft? = original,
+    val version: Int? = null,
+    val originalLinks: Map<Int, String?> = emptyMap()
 ) {
     val dirty: Boolean get() = draft != original
 }
@@ -70,6 +75,19 @@ class NotesViewModel(
 
     init {
         reload()
+        viewModelScope.launch {
+            workspaces.changes.collect {
+                val current = _state.first { !it.busy && it.editor == null }
+                try {
+                    val updated = readNotesList(current)
+                    if (_state.value === current) _state.value = updated
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Keep the visible list on a failed background read.
+                }
+            }
+        }
     }
 
     fun reload() = reload(fromGesture = false)
@@ -88,22 +106,28 @@ class NotesViewModel(
             return
         }
         runRequest("Не удалось загрузить заметки", refreshing = fromGesture) {
-            val available = workspaces.getWorkspaces()
-            val selected = available.find { it.id == (current.workspaceId ?: initialWorkspaceId) }
-                ?: available.firstOrNull()
-            val sameWorkspace = selected?.id == current.workspaceId
-            _state.update {
-                it.copy(
-                    workspaces = available,
-                    workspaceId = selected?.id,
-                    tags = if (sameWorkspace) it.tags else emptyList(),
-                    notes = if (sameWorkspace) it.notes else emptyList(),
-                    tagId = if (sameWorkspace) it.tagId else null,
-                    loaded = (sameWorkspace && it.loaded) || selected == null
-                )
-            }
-            if (selected != null) loadWorkspace(selected.id, _state.value.tagId)
+            if (fromGesture) workspaces.refreshFromServer()
+            _state.value = readNotesList(_state.value).copy(error = null)
         }
+    }
+
+    private suspend fun readNotesList(current: NotesUiState): NotesUiState {
+        val available = workspaces.getWorkspaces()
+        val selected = available.find { it.id == (current.workspaceId ?: initialWorkspaceId) }
+            ?: workspaces.selectedWorkspaceId()?.let { saved -> available.find { it.id == saved } }
+            ?: available.firstOrNull()
+        val id = selected?.id ?: return current.copy(
+            workspaces = available, workspaceId = null, tags = emptyList(),
+            notes = emptyList(), tagId = null, loaded = true
+        )
+        val tags = repository.getTags(id)
+        val filter = current.tagId?.takeIf { tagId ->
+            id == current.workspaceId && tags.any { it.id == tagId }
+        }
+        return current.copy(
+            workspaces = available, workspaceId = id, tags = tags,
+            notes = repository.getNotes(id, filter), tagId = filter, loaded = true
+        )
     }
 
     fun selectWorkspace(id: Int) {
@@ -112,7 +136,10 @@ class NotesViewModel(
             current.workspaces.none { it.id == id }
         ) return
         _state.update { it.copy(workspaceId = id, tags = emptyList(), notes = emptyList(), tagId = null, loaded = false) }
-        runRequest("Не удалось загрузить заметки") { loadWorkspace(id, null) }
+        runRequest("Не удалось загрузить заметки") {
+            workspaces.rememberWorkspace(id)
+            loadWorkspace(id, null)
+        }
     }
 
     fun selectTag(id: Int?) {
@@ -151,6 +178,7 @@ class NotesViewModel(
         val id = editor.id ?: return
         val workspaceId = _state.value.workspaceId ?: return
         runRequest("Не удалось загрузить заметку", refreshing = fromGesture) {
+            if (fromGesture) workspaces.refreshFromServer()
             val (note, tags) = coroutineScope {
                 val note = async { repository.getNote(id) }
                 val tags = async { repository.getTags(workspaceId) }
@@ -163,7 +191,14 @@ class NotesViewModel(
                 pinned = note.isPinned,
                 tagIds = note.tags.map { it.tag.id }.toSet()
             )
-            _state.update { it.copy(tags = tags, editor = editor.copy(original = draft, draft = draft)) }
+            _state.update {
+                it.copy(tags = tags, editor = editor.copy(
+                    original = draft,
+                    draft = draft,
+                    version = note.version,
+                    originalLinks = note.tags.associate { link -> link.tag.id to link.linkUuid }
+                ))
+            }
         }
     }
 
@@ -206,7 +241,9 @@ class NotesViewModel(
                         content = draft.content.takeIf { it != original.content },
                         isPinned = draft.pinned.takeIf { it != original.pinned },
                         tagIds = changedTagIds
-                    )
+                    ),
+                    editor.version,
+                    editor.originalLinks
                 )
             }
             applyNote(note)
@@ -217,14 +254,14 @@ class NotesViewModel(
     fun togglePinned(note: Note) {
         if (_state.value.notes.none { it.id == note.id }) return
         runRequest("Не удалось изменить закрепление", saving = true) {
-            applyNote(repository.updateNote(note.id, UpdateNoteRequest(isPinned = !note.isPinned)))
+            applyNote(repository.updateNote(note.id, UpdateNoteRequest(isPinned = !note.isPinned), note.version))
         }
     }
 
     fun deleteNote(id: Int, onSuccess: () -> Unit) {
-        if (_state.value.notes.none { it.id == id }) return
+        val note = _state.value.notes.find { it.id == id } ?: return
         runRequest("Не удалось удалить заметку", saving = true) {
-            repository.deleteNote(id)
+            repository.deleteNote(id, note.version)
             _state.update { current -> current.copy(notes = current.notes.filterNot { it.id == id }) }
             onSuccess()
         }
@@ -240,7 +277,7 @@ class NotesViewModel(
         }
     }
 
-    fun saveTag(id: Int?, name: String, color: String?, attach: Boolean, onSuccess: () -> Unit) {
+    fun saveTag(id: Int?, name: String, color: String?, attach: Boolean, version: Int? = null, onSuccess: () -> Unit) {
         val current = _state.value
         val workspaceId = current.workspaceId ?: return
         val trimmed = name.trim()
@@ -249,7 +286,7 @@ class NotesViewModel(
         ) return
         runRequest("Не удалось сохранить тег", saving = true) {
             val tag = if (id == null) repository.createTag(CreateTagRequest(workspaceId, trimmed, color))
-                else repository.updateTag(id, UpdateTagRequest(trimmed, color))
+                else repository.updateTag(id, UpdateTagRequest(trimmed, color), version)
             _state.update { state ->
                 val editor = state.editor
                 val draft = editor?.draft
@@ -270,10 +307,10 @@ class NotesViewModel(
     fun deleteTag(id: Int, onSuccess: () -> Unit) {
         val current = _state.value
         val workspaceId = current.workspaceId ?: return
-        if (current.tags.none { it.id == id }) return
+        val tag = current.tags.find { it.id == id } ?: return
         val resetFilter = current.tagId == id
         runRequest("Не удалось удалить тег", saving = true) {
-            repository.deleteTag(id)
+            repository.deleteTag(id, tag.version)
             _state.update { state ->
                 state.copy(
                     tags = state.tags.filterNot { it.id == id },
@@ -331,7 +368,11 @@ private fun Exception.toNotesError(fallback: String): NotesError {
         401 -> NotesError("Срок действия сессии истёк. Войдите снова.", sessionExpired = true)
         409 -> NotesError("Тег с таким названием уже существует")
         400, 403, 404, 422 -> NotesError(http?.readServerMessage() ?: fallback)
-        else -> NotesError(if (this is IOException) "$fallback. Проверьте подключение к интернету." else fallback)
+        else -> NotesError(when (this) {
+            is OfflineValidation -> message ?: fallback
+            is IOException -> "$fallback. Проверьте подключение к интернету."
+            else -> fallback
+        })
     }
 }
 
