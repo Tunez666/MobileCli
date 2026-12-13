@@ -19,7 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import com.tunez.lifetree.ui.components.lifeTreeSwitchColors
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -102,13 +102,7 @@ internal fun NoteEditor(state: NotesUiState, editor: NoteEditorState, model: Not
                     checked = draft.pinned,
                     onCheckedChange = { model.changeDraft { current -> current.copy(pinned = it) } },
                     enabled = !state.busy,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colorScheme.onPrimary,
-                        checkedTrackColor = colorScheme.primary,
-                        uncheckedThumbColor = colorScheme.onSurfaceVariant,
-                        uncheckedTrackColor = colorScheme.surfaceContainerHighest,
-                        uncheckedBorderColor = colorScheme.outline
-                    )
+                    colors = lifeTreeSwitchColors()
                 )
             }
         }
@@ -140,7 +134,7 @@ internal fun NoteEditor(state: NotesUiState, editor: NoteEditorState, model: Not
                 createTag = false
                 model.clearError()
             },
-            onSave = { name, color ->
+            onSave = { name, color, _ ->
                 model.saveTag(null, name, color, attach = true) { createTag = false }
             }
         )

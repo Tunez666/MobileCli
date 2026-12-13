@@ -1,6 +1,7 @@
 package com.tunez.lifetree.data.api
 
 import com.tunez.lifetree.data.local.TokenStorage
+import com.tunez.lifetree.data.sync.SyncApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -29,6 +30,8 @@ object ApiClient {
     private fun createAuthInterceptor(
         tokenStorage: TokenStorage
     ) = Interceptor { chain ->
+
+        if (chain.request().header("Authorization") != null) return@Interceptor chain.proceed(chain.request())
 
         val token = runBlocking {
             tokenStorage.accessToken.first()
@@ -72,6 +75,9 @@ object ApiClient {
             )
             .build()
     }
+
+    internal fun createSyncApi(tokenStorage: TokenStorage): SyncApi =
+        createRetrofit(tokenStorage).create(SyncApi::class.java)
 
     fun createWorkspaceApi(tokenStorage: TokenStorage): WorkspaceApi =
         createRetrofit(tokenStorage).create(WorkspaceApi::class.java)

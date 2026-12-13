@@ -6,6 +6,11 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
+    <exclude domain="database" path="lifetree_offline.db"/>
+    <exclude domain="database" path="lifetree_offline.db-wal"/>
+    <exclude domain="database" path="lifetree_offline.db-shm"/>
+    <exclude domain="database" path="lifetree_offline.db-journal"/>
+    <exclude domain="file" path="datastore/lifetree_preferences.preferences_pb"/>
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

@@ -9,7 +9,8 @@ data class Workspace(
     val description: String?,
     val userId: Int?,
     val createdAt: String,
-    val updatedAt: String
+    val updatedAt: String,
+    val version: Int? = null
 )
 
 @Serializable
@@ -25,7 +26,8 @@ data class WorkspaceRenameRequest(val name: String)
 data class WorkspaceUpdateResponse(
     val id: Int,
     val name: String,
-    val updatedAt: String
+    val updatedAt: String,
+    val description: String? = null
 )
 
 @Serializable

@@ -3,15 +3,19 @@ package com.tunez.lifetree.di
 import android.content.Context
 import androidx.lifecycle.ViewModelProvider
 import com.tunez.lifetree.data.api.ApiClient
+import com.tunez.lifetree.data.local.GoogleCalendarExporter
 import com.tunez.lifetree.data.local.TokenStorage
 import com.tunez.lifetree.data.repository.AuthRepository
 import com.tunez.lifetree.data.repository.NotesRepository
 import com.tunez.lifetree.data.repository.TaskRepository
 import com.tunez.lifetree.data.repository.UsersRepository
 import com.tunez.lifetree.data.repository.WorkspaceRepository
+import com.tunez.lifetree.data.sync.OfflineData
+import com.tunez.lifetree.data.sync.OfflineRuntime
 import com.tunez.lifetree.viewmodel.auth.LoginViewModelFactory
 import com.tunez.lifetree.viewmodel.auth.RegisterViewModelFactory
 import com.tunez.lifetree.viewmodel.auth.SessionViewModelFactory
+import com.tunez.lifetree.viewmodel.calendar.CalendarViewModelFactory
 import com.tunez.lifetree.viewmodel.dashboard.DashboardViewModelFactory
 import com.tunez.lifetree.viewmodel.notes.NotesViewModelFactory
 import com.tunez.lifetree.viewmodel.settings.SettingsViewModelFactory
@@ -41,35 +45,16 @@ object AppModule {
 
         return AuthRepository(
             authApi = authApi,
-            tokenStorage = tokenStorage
+            tokenStorage = tokenStorage,
+            offline = OfflineRuntime.get(context)
         )
     }
 
-    fun provideWorkspaceRepository(
-        context: Context
-    ): WorkspaceRepository {
+    fun provideWorkspaceRepository(context: Context): WorkspaceRepository =
+        WorkspaceRepository(OfflineData(OfflineRuntime.get(context)))
 
-        val tokenStorage =
-            provideTokenStorage(context)
-
-        val workspaceApi =
-            ApiClient.createWorkspaceApi(
-                tokenStorage = tokenStorage
-            )
-
-        return WorkspaceRepository(
-            workspaceApi = workspaceApi
-        )
-    }
-
-    fun provideTaskRepository(
-        context: Context
-    ): TaskRepository {
-        val taskApi = ApiClient.createTaskApi(
-            tokenStorage = provideTokenStorage(context)
-        )
-        return TaskRepository(taskApi)
-    }
+    fun provideTaskRepository(context: Context): TaskRepository =
+        TaskRepository(OfflineData(OfflineRuntime.get(context)))
 
     fun provideRegisterViewModelFactory(
         context: Context
@@ -98,6 +83,9 @@ object AppModule {
         )
     }
 
+    fun provideCalendarViewModelFactory(context: Context, initialWorkspaceId: Int?) =
+        CalendarViewModelFactory(provideWorkspaceRepository(context), provideTaskRepository(context), initialWorkspaceId)
+
     fun provideDashboardViewModelFactory(
         context: Context
     ): DashboardViewModelFactory {
@@ -109,14 +97,17 @@ object AppModule {
     }
 
     fun provideSettingsViewModelFactory(context: Context): SettingsViewModelFactory =
-        SettingsViewModelFactory(UsersRepository(ApiClient.createUsersApi(provideTokenStorage(context))))
+        SettingsViewModelFactory(
+            UsersRepository(ApiClient.createUsersApi(provideTokenStorage(context))),
+            OfflineRuntime.get(context)::networkAvailable
+        )
 
     fun provideNotesViewModelFactory(
         context: Context,
         initialWorkspaceId: Int?
     ): NotesViewModelFactory = NotesViewModelFactory(
         workspaces = provideWorkspaceRepository(context),
-        repository = NotesRepository(ApiClient.createNotesApi(provideTokenStorage(context))),
+        repository = NotesRepository(OfflineData(OfflineRuntime.get(context))),
         initialWorkspaceId = initialWorkspaceId
     )
 
@@ -129,7 +120,8 @@ object AppModule {
             workspaceRepository = provideWorkspaceRepository(context),
             taskRepository = provideTaskRepository(context),
             initialWorkspaceId = initialWorkspaceId,
-            initialAllStatuses = initialAllStatuses
+            initialAllStatuses = initialAllStatuses,
+            calendarExporter = GoogleCalendarExporter(context)
         )
     }
 }

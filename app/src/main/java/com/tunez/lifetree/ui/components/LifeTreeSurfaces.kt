@@ -8,6 +8,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.lerp
@@ -17,6 +18,17 @@ import androidx.compose.ui.unit.dp
 
 internal val FormFieldShape = RoundedCornerShape(18.dp)
 internal val FormDialogShape = RoundedCornerShape(24.dp)
+
+@Composable
+internal fun lifeTreeSwitchColors() = MaterialTheme.colorScheme.let { colors ->
+    SwitchDefaults.colors(
+        checkedThumbColor = colors.onPrimary,
+        checkedTrackColor = colors.primary,
+        uncheckedThumbColor = colors.onSurfaceVariant,
+        uncheckedTrackColor = colors.surfaceContainerHighest,
+        uncheckedBorderColor = colors.outline
+    )
+}
 
 @Composable
 internal fun LifeTreeMenu(

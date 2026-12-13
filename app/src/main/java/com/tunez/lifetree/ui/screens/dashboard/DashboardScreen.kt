@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -65,12 +66,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tunez.lifetree.R
 import com.tunez.lifetree.data.model.workspace.Workspace
+import com.tunez.lifetree.data.sync.OfflineRuntime
 import com.tunez.lifetree.di.AppModule
 import com.tunez.lifetree.ui.components.LifeTreeMenuAction
 import com.tunez.lifetree.ui.components.MoreActionsButton
 import com.tunez.lifetree.ui.components.NavigationIcon
 import com.tunez.lifetree.ui.components.NavigationSymbol
 import com.tunez.lifetree.ui.components.RefreshPage
+import com.tunez.lifetree.ui.components.SyncStatusLine
 import com.tunez.lifetree.viewmodel.dashboard.CreateWorkspaceUiState
 import com.tunez.lifetree.viewmodel.dashboard.DashboardUiState
 import com.tunez.lifetree.viewmodel.dashboard.DashboardViewModel
@@ -89,9 +92,12 @@ fun DashboardScreen(
     onNavigateToTasks: (Int?, Boolean) -> Unit,
     onNavigateToNotes: (Int?) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToCalendar: (Int?) -> Unit,
     refreshToken: Long = 0L
 ) {
     val context = LocalContext.current
+    val sync = remember(context) { OfflineRuntime.get(context) }
+    val syncStatus by sync.status.collectAsStateWithLifecycle()
     val viewModel: DashboardViewModel = viewModel(
         factory = AppModule.provideDashboardViewModelFactory(context)
     )
@@ -106,7 +112,11 @@ fun DashboardScreen(
     val workspaceChangeState by viewModel.workspaceChangeState.collectAsStateWithLifecycle()
     var workspaceAction by rememberSaveable { mutableStateOf<WorkspaceAction?>(null) }
     var workspaceActionId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var workspaceActionVersion by rememberSaveable { mutableStateOf<Int?>(null) }
     var workspaceName by rememberSaveable { mutableStateOf("") }
+    var workspaceDescription by rememberSaveable { mutableStateOf("") }
+    var originalName by rememberSaveable { mutableStateOf("") }
+    var originalDescription by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(workspaceChangeState) {
         if (workspaceChangeState == WorkspaceChangeState.Success) {
@@ -119,7 +129,11 @@ fun DashboardScreen(
         if (!isRefreshing) {
             viewModel.resetWorkspaceChangeState()
             workspaceActionId = workspace.id
+            workspaceActionVersion = workspace.version
             workspaceName = workspace.name
+            originalName = workspace.name
+            workspaceDescription = workspace.description.orEmpty()
+            originalDescription = workspaceDescription
             workspaceAction = action
         }
     }
@@ -131,6 +145,8 @@ fun DashboardScreen(
             action = action,
             name = workspaceName,
             onNameChange = { workspaceName = it },
+            description = workspaceDescription,
+            onDescriptionChange = { workspaceDescription = it },
             state = workspaceChangeState,
             onDismiss = {
                 workspaceAction = null
@@ -138,8 +154,14 @@ fun DashboardScreen(
             },
             onConfirm = {
                 when (action) {
-                    WorkspaceAction.Rename -> viewModel.renameWorkspace(actionId, workspaceName)
-                    WorkspaceAction.Delete -> viewModel.deleteWorkspace(actionId)
+                    WorkspaceAction.Rename -> viewModel.updateWorkspace(
+                        id = actionId,
+                        name = workspaceName.trim().takeIf { it != originalName },
+                        description = workspaceDescription.trim().takeIf(String::isNotEmpty),
+                        changeDescription = workspaceDescription.trim() != originalDescription,
+                        version = workspaceActionVersion
+                    )
+                    WorkspaceAction.Delete -> viewModel.deleteWorkspace(actionId, workspaceActionVersion)
                 }
             }
         )
@@ -193,6 +215,10 @@ fun DashboardScreen(
                             closeDrawer()
                             onNavigateToNotes(selectedWorkspaceId)
                         },
+                        onCalendarClick = {
+                            closeDrawer()
+                            onNavigateToCalendar(selectedWorkspaceId)
+                        },
                         onSettingsClick = {
                             closeDrawer()
                             onNavigateToSettings()
@@ -205,17 +231,18 @@ fun DashboardScreen(
     ) {
         Scaffold(
             topBar = {
-                if (!isTablet) {
-                    TopAppBar(
-                        title = { Text("LifeTree") },
-                        navigationIcon = {
-                            SidebarToggleButton(onClick = openDrawer)
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                Column(modifier = if (isTablet) Modifier.statusBarsPadding() else Modifier) {
+                    if (!isTablet) {
+                        TopAppBar(
+                            title = { Text("LifeTree") },
+                            navigationIcon = { SidebarToggleButton(onClick = openDrawer) },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface
+                            )
                         )
-                    )
+                    }
+                    SyncStatusLine(syncStatus, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), maxLines = 1)
                 }
             }
         ) { innerPadding ->
@@ -232,6 +259,7 @@ fun DashboardScreen(
                     onRefresh = viewModel::refreshDashboard,
                     onNavigateToNotes = onNavigateToNotes,
                     onNavigateToSettings = onNavigateToSettings,
+                    onNavigateToCalendar = onNavigateToCalendar,
                     onCreateWorkspaceClick = onCreateWorkspace,
                     onWorkspaceClick = { viewModel.selectWorkspace(it.id) },
                     onWorkspaceAction = onWorkspaceAction,
@@ -282,6 +310,8 @@ private fun WorkspaceActionDialog(
     action: WorkspaceAction,
     name: String,
     onNameChange: (String) -> Unit,
+    description: String,
+    onDescriptionChange: (String) -> Unit,
     state: WorkspaceChangeState,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
@@ -296,7 +326,10 @@ private fun WorkspaceActionDialog(
             Text(stringResource(if (renaming) R.string.workspace_rename else R.string.workspace_delete_title))
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (renaming) {
                     OutlinedTextField(
                         shape = FormFieldShape,
@@ -309,6 +342,15 @@ private fun WorkspaceActionDialog(
                         supportingText = {
                             if (!validName) Text(stringResource(R.string.workspace_name_length))
                         }
+                    )
+                    OutlinedTextField(
+                        shape = FormFieldShape,
+                        value = description,
+                        onValueChange = { onDescriptionChange(it.take(500)) },
+                        enabled = !saving,
+                        label = { Text("Описание") },
+                        minLines = 2,
+                        maxLines = 4
                     )
                 } else {
                     Text(stringResource(R.string.workspace_delete_message))
@@ -395,6 +437,7 @@ private fun TabletLayout(
     onRefresh: () -> Unit,
     onNavigateToNotes: (Int?) -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToCalendar: (Int?) -> Unit,
     onCreateWorkspaceClick: () -> Unit,
     onWorkspaceClick: (Workspace) -> Unit,
     onWorkspaceAction: (Workspace, WorkspaceAction) -> Unit,
@@ -419,6 +462,7 @@ private fun TabletLayout(
                     onDashboardClick = {},
                     onTasksClick = { onNavigateToTasks(selectedWorkspaceId, false) },
                     onNotesClick = { onNavigateToNotes(selectedWorkspaceId) },
+                    onCalendarClick = { onNavigateToCalendar(selectedWorkspaceId) },
                     onSettingsClick = onNavigateToSettings,
                     onCloseClick = onHideSidebar
                 )
@@ -877,6 +921,7 @@ fun SidebarNavigation(
     onTasksClick: () -> Unit,
     onNotesClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onCalendarClick: () -> Unit,
     onCloseClick: (() -> Unit)? = null
 ) {
     Card(
@@ -946,7 +991,10 @@ fun SidebarNavigation(
                 )
                 NavItem(
                     icon = NavigationSymbol.Calendar,
-                    text = "Календарь"
+                    text = "Календарь",
+                    selected = selectedSection == "calendar",
+                    enabled = true,
+                    onClick = onCalendarClick
                 )
                 NavItem(
                     icon = NavigationSymbol.Knowledge,

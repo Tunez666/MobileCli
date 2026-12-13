@@ -15,6 +15,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -70,12 +72,21 @@ class DashboardViewModel(
     val isRefreshing = _isRefreshing.asStateFlow()
 
     init {
-        loadDashboard()
+        viewModelScope.launch {
+            workspaceRepository.changes.collect {
+                dashboardLoad?.join()
+                _createWorkspaceState.first { it != CreateWorkspaceUiState.Loading }
+                _workspaceChangeState.first { it != WorkspaceChangeState.Loading }
+                loadWorkspaces(preserveVisible = true)
+            }
+        }
     }
 
     fun loadDashboard() = startDashboardLoad(fromGesture = false)
 
-    fun refreshDashboard() = startDashboardLoad(fromGesture = true)
+    fun refreshDashboard() {
+        startDashboardLoad(fromGesture = true)
+    }
 
     private fun startDashboardLoad(fromGesture: Boolean) {
         if (dashboardLoad?.isActive == true ||
@@ -85,6 +96,7 @@ class DashboardViewModel(
         dashboardLoad = viewModelScope.launch {
             _isRefreshing.value = fromGesture
             try {
+                if (fromGesture) workspaceRepository.refreshFromServer()
                 loadWorkspaces()
             } finally {
                 _isRefreshing.value = false
@@ -92,12 +104,13 @@ class DashboardViewModel(
         }
     }
 
-    private suspend fun loadWorkspaces() {
+    private suspend fun loadWorkspaces(preserveVisible: Boolean = false) {
         val previous = _uiState.value as? DashboardUiState.Success
-        if (!_isRefreshing.value || previous == null) _uiState.value = DashboardUiState.Loading
+        if ((!_isRefreshing.value && !preserveVisible) || previous == null) _uiState.value = DashboardUiState.Loading
         try {
             val workspaces = workspaceRepository.getWorkspaces()
-            val selectedWorkspaceId = _selectedWorkspaceId.value
+            val savedId = if (_selectedWorkspaceId.value == null) workspaceRepository.selectedWorkspaceId() else null
+            val selectedWorkspaceId = _selectedWorkspaceId.value ?: savedId
 
             if (workspaces.isEmpty()) {
                 _selectedWorkspaceId.value = null
@@ -105,12 +118,14 @@ class DashboardViewModel(
             } else {
                 if (workspaces.none { it.id == selectedWorkspaceId }) {
                     _selectedWorkspaceId.value = workspaces.first().id
+                } else if (_selectedWorkspaceId.value == null) {
+                    _selectedWorkspaceId.value = selectedWorkspaceId
                 }
                 _uiState.value = DashboardUiState.Success(
                     workspaces = workspaces,
                     taskPreviews = workspaces.associate { workspace ->
                         workspace.id to (previous?.taskPreviews?.get(workspace.id)
-                            ?.takeIf { _isRefreshing.value } ?: WorkspaceTaskPreviewState.Loading)
+                            ?.takeIf { _isRefreshing.value || preserveVisible } ?: WorkspaceTaskPreviewState.Loading)
                     }
                 )
                 loadWorkspacePreviews(workspaces)
@@ -177,6 +192,7 @@ class DashboardViewModel(
 
     fun selectWorkspace(id: Int) {
         _selectedWorkspaceId.value = id
+        viewModelScope.launch { workspaceRepository.rememberWorkspace(id) }
     }
 
     fun createWorkspace(name: String, description: String?) {
@@ -190,7 +206,7 @@ class DashboardViewModel(
                     name = name.trim(),
                     description = description?.trim()?.takeIf { it.isNotEmpty() }
                 )
-                _selectedWorkspaceId.value = response.id
+                if (_selectedWorkspaceId.value == null) selectWorkspace(response.id)
                 _createWorkspaceState.value = CreateWorkspaceUiState.Success
                 loadWorkspaces()
             } catch (e: Exception) {
@@ -204,17 +220,18 @@ class DashboardViewModel(
         _createWorkspaceState.value = CreateWorkspaceUiState.Idle
     }
 
-    fun renameWorkspace(id: Int, name: String) {
-        val trimmedName = name.trim()
-        if (trimmedName.length !in 3..100) return
-        changeWorkspace(id, "Не удалось изменить название пространства") {
-            val updated = workspaceRepository.renameWorkspace(id, trimmedName)
+    fun updateWorkspace(id: Int, name: String?, description: String?, changeDescription: Boolean, version: Int?) {
+        val trimmedName = name?.trim()
+        if (trimmedName != null && trimmedName.length !in 3..100) return
+        if (description != null && description.length > 500) return
+        changeWorkspace(id, "Не удалось изменить рабочее пространство") {
+            val updated = workspaceRepository.updateWorkspace(id, trimmedName, description, changeDescription, version)
             check(updated.id == id) { "Сервер вернул другое пространство" }
             _uiState.update { current ->
                 if (current is DashboardUiState.Success) {
                     current.copy(workspaces = current.workspaces.map { workspace ->
                         if (workspace.id == id) {
-                            workspace.copy(name = updated.name, updatedAt = updated.updatedAt)
+                            workspace.copy(name = updated.name, description = updated.description, updatedAt = updated.updatedAt)
                         } else {
                             workspace
                         }
@@ -226,10 +243,10 @@ class DashboardViewModel(
         }
     }
 
-    fun deleteWorkspace(id: Int) {
+    fun deleteWorkspace(id: Int, version: Int?) {
         changeWorkspace(id, "Не удалось удалить пространство") {
-            workspaceRepository.deleteWorkspace(id)
-            val current = _uiState.value as DashboardUiState.Success
+            workspaceRepository.deleteWorkspace(id, version)
+            val current = _uiState.value as? DashboardUiState.Success ?: return@changeWorkspace
             val remaining = current.workspaces.filterNot { it.id == id }
             if (_selectedWorkspaceId.value == id) {
                 _selectedWorkspaceId.value = remaining.firstOrNull()?.id

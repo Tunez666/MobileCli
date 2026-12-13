@@ -16,7 +16,8 @@ data class Task(
     val createdAt: String? = null,
     val updatedAt: String? = null,
     val workspaceId: Int? = null,
-    val workspace: TaskWorkspace? = null
+    val workspace: TaskWorkspace? = null,
+    val version: Int? = null
 )
 
 object TaskStatus {

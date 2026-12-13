@@ -50,9 +50,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tunez.lifetree.R
 import com.tunez.lifetree.data.model.user.User
+import com.tunez.lifetree.data.sync.OfflineRuntime
 import com.tunez.lifetree.di.AppModule
 import com.tunez.lifetree.ui.components.AdaptivePageNavigation
 import com.tunez.lifetree.ui.components.RefreshPage
+import com.tunez.lifetree.ui.components.SyncControls
 import com.tunez.lifetree.ui.screens.dashboard.SidebarNavigation
 import com.tunez.lifetree.ui.screens.dashboard.SidebarToggleButton
 import com.tunez.lifetree.viewmodel.settings.SettingsOperation
@@ -68,11 +70,16 @@ fun SettingsScreen(
     onDashboard: () -> Unit,
     onTasks: () -> Unit,
     onNotes: () -> Unit,
+    onCalendar: () -> Unit,
     cachedProfile: User?,
     onProfileChanged: (User) -> Unit,
-    onEndSession: () -> Unit
+    onEndSession: () -> Unit,
+    onAccountDeleted: () -> Unit
 ) {
     val context = LocalContext.current
+    val sync = remember(context) { OfflineRuntime.get(context) }
+    val syncStatus by sync.status.collectAsStateWithLifecycle()
+    var refreshingSync by remember { mutableStateOf(false) }
     val factory = remember(context) { AppModule.provideSettingsViewModelFactory(context) }
     val model: SettingsViewModel = viewModel(factory = factory)
     val state by model.state.collectAsStateWithLifecycle()
@@ -84,7 +91,10 @@ fun SettingsScreen(
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     var sidebarVisible by rememberSaveable { mutableStateOf(true) }
     val closeDrawer: () -> Unit = { if (!wide) scope.launch { drawer.close() } }
-    val profileEditable = profile != null && !state.busy && state.loadError?.expiredSession != true
+    val mutatingAccount = state.sessionEnding || state.operation?.let {
+        it != SettingsOperation.Load && it != SettingsOperation.Refresh
+    } == true
+    val profileEditable = syncStatus.online && profile != null && !state.busy && state.loadError?.expiredSession != true
 
     LaunchedEffect(state.profile) {
         state.profile?.let(onProfileChanged)
@@ -98,15 +108,15 @@ fun SettingsScreen(
     LaunchedEffect(state.sessionEnding) {
         if (state.sessionEnding) {
             Toast.makeText(context, "Аккаунт успешно удалён", Toast.LENGTH_SHORT).show()
-            onEndSession()
+            onAccountDeleted()
         }
     }
     BackHandler {
-        if (!wide && drawer.isOpen) closeDrawer() else if (!state.busy) onBack()
+        if (!wide && drawer.isOpen) closeDrawer() else if (!mutatingAccount) onBack()
     }
 
     fun openDialog(target: SettingsDialog) {
-        if (!state.busy) {
+        if (!mutatingAccount) {
             model.clearActionError()
             dialog = target
         }
@@ -114,14 +124,14 @@ fun SettingsScreen(
 
     fun navigate(action: () -> Unit) {
         closeDrawer()
-        if (!state.busy) action()
+        if (!mutatingAccount) action()
     }
 
     AdaptivePageNavigation(
         wide = wide,
         sidebarVisible = sidebarVisible,
         drawerState = drawer,
-        gesturesEnabled = !state.busy,
+        gesturesEnabled = !mutatingAccount,
         sidebar = {
             SidebarNavigation(
                 onCreateWorkspaceClick = null,
@@ -129,6 +139,7 @@ fun SettingsScreen(
                 onDashboardClick = { navigate(onDashboard) },
                 onTasksClick = { navigate(onTasks) },
                 onNotesClick = { navigate(onNotes) },
+                onCalendarClick = { navigate(onCalendar) },
                 onSettingsClick = closeDrawer,
                 onCloseClick = { if (wide) sidebarVisible = false else closeDrawer() }
             )
@@ -140,7 +151,7 @@ fun SettingsScreen(
                     title = { Text("Настройки") },
                     navigationIcon = {
                         SidebarToggleButton(onClick = {
-                            if (!state.busy) {
+                            if (!mutatingAccount) {
                                 if (wide) sidebarVisible = !sidebarVisible else scope.launch { drawer.open() }
                             }
                         })
@@ -151,9 +162,21 @@ fun SettingsScreen(
         ) { padding ->
             RefreshPage(
                 modifier = Modifier.fillMaxSize().padding(padding),
-                refreshing = state.operation == SettingsOperation.Refresh,
-                enabled = !state.busy && dialog == null,
-                onRefresh = model::refresh
+                refreshing = refreshingSync || state.operation == SettingsOperation.Refresh,
+                enabled = !state.busy && !refreshingSync && dialog == null,
+                onRefresh = {
+                    if (!refreshingSync) {
+                        refreshingSync = true
+                        model.refresh()
+                        scope.launch {
+                            try {
+                                sync.refreshFromServer()
+                            } finally {
+                                refreshingSync = false
+                            }
+                        }
+                    }
+                }
             ) {
                 LazyColumn(
                     modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxSize(),
@@ -181,6 +204,13 @@ fun SettingsScreen(
                             SettingsAction("Изменить электронную почту", enabled = profileEditable) {
                                 openDialog(SettingsDialog.Email)
                             }
+                            if (!syncStatus.online) {
+                                Text(
+                                    "Для изменения имени, почты или пароля подключитесь к интернету",
+                                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
                         }
                     }
                     item {
@@ -192,15 +222,32 @@ fun SettingsScreen(
                     }
                     item {
                         SettingsSection("Аккаунт") {
-                            SettingsAction("Выйти из аккаунта", enabled = !state.busy) {
+                            SettingsAction("Выйти из аккаунта", enabled = !mutatingAccount) {
                                 openDialog(SettingsDialog.Logout)
                             }
                             SettingsDivider()
                             SettingsAction(
                                 text = "Удалить аккаунт",
-                                enabled = !state.busy && state.loadError?.expiredSession != true,
+                                enabled = syncStatus.online && !state.busy && state.loadError?.expiredSession != true,
                                 destructive = true
                             ) { openDialog(SettingsDialog.Delete) }
+                            if (!syncStatus.online) {
+                                Text(
+                                    "Для удаления аккаунта подключитесь к интернету",
+                                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        SettingsSection("Синхронизация") {
+                            SyncControls(syncStatus, sync, onEndSession)
+                        }
+                    }
+                    item {
+                        SettingsSection("Уведомления") {
+                            TaskReminderSettings(sync)
                         }
                     }
                     item {
@@ -227,7 +274,7 @@ fun SettingsScreen(
     }
 
     val dismiss: () -> Unit = {
-        if (!state.busy) {
+        if (!mutatingAccount) {
             dialog = null
             model.clearActionError()
         }
@@ -237,6 +284,7 @@ fun SettingsScreen(
             ProfileEditDialog(
                 current = it.username,
                 editEmail = false,
+                online = syncStatus.online,
                 busy = state.busy,
                 error = state.actionError,
                 onSignIn = onEndSession,
@@ -248,6 +296,7 @@ fun SettingsScreen(
             ProfileEditDialog(
                 current = it.email,
                 editEmail = true,
+                online = syncStatus.online,
                 busy = state.busy,
                 error = state.actionError,
                 onSignIn = onEndSession,
@@ -256,13 +305,14 @@ fun SettingsScreen(
             )
         }
         SettingsDialog.Password -> PasswordEditDialog(
+            online = syncStatus.online,
             busy = state.busy,
             error = state.actionError,
             onSignIn = onEndSession,
             onDismiss = dismiss,
             onSave = model::changePassword
         )
-        SettingsDialog.Logout -> LogoutDialog(onDismiss = dismiss, onConfirm = onEndSession)
+        SettingsDialog.Logout -> LogoutDialog(syncStatus.pending, onDismiss = dismiss, onConfirm = onEndSession)
         SettingsDialog.Delete -> DeleteAccountDialog(
             busy = state.busy,
             error = state.actionError,

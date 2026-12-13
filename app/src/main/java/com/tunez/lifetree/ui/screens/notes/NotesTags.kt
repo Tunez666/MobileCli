@@ -158,8 +158,8 @@ internal fun ManageTagsDialog(state: NotesUiState, model: NotesViewModel, onSign
                 editId = null
                 model.clearError()
             },
-            onSave = { name, color ->
-                model.saveTag(editId, name, color, attach = false) {
+            onSave = { name, color, version ->
+                model.saveTag(editId, name, color, attach = false, version = version) {
                     create = false
                     editId = null
                 }
@@ -233,8 +233,9 @@ internal fun TagEditorDialog(
     error: NotesError?,
     onSignIn: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (String, String?) -> Unit
+    onSave: (String, String?, Int?) -> Unit
 ) {
+    val version by rememberSaveable(tag?.id) { mutableStateOf(tag?.version) }
     var name by rememberSaveable(tag?.id) { mutableStateOf(tag?.name.orEmpty()) }
     var color by rememberSaveable(tag?.id) { mutableStateOf(tag?.color) }
     val trimmed = name.trim()
@@ -298,7 +299,7 @@ internal fun TagEditorDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Отмена") } },
         confirmButton = {
-            TextButton(onClick = { onSave(name, color) }, enabled = valid && !busy) { Text("Сохранить") }
+            TextButton(onClick = { onSave(name, color, version) }, enabled = valid && !busy) { Text("Сохранить") }
         }
     )
 }

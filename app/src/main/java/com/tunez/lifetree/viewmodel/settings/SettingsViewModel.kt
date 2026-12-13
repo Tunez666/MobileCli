@@ -46,7 +46,10 @@ data class SettingsUiState(
     val busy: Boolean get() = operation != null || sessionEnding
 }
 
-class SettingsViewModel(private val repository: UsersRepository) : ViewModel() {
+class SettingsViewModel(
+    private val repository: UsersRepository,
+    private val networkAvailable: () -> Boolean
+) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state = _state.asStateFlow()
 
@@ -102,6 +105,10 @@ class SettingsViewModel(private val repository: UsersRepository) : ViewModel() {
         update: suspend () -> User
     ) {
         runOperation(operation) {
+            if (!networkAvailable()) {
+                _state.update { it.copy(actionError = SettingsError("Подключитесь к интернету для сохранения изменений")) }
+                return@runOperation
+            }
             val user = update()
             _state.update { it.copy(profile = user, message = message) }
         }
